@@ -9,7 +9,9 @@ docsy-cli search IN.pdf QUERY
 docsy-cli export IN.pdf OUT.md|OUT.docx
 docsy-cli note IN.pdf PAGE TEXT OUT.pdf
 docsy-cli fill IN.pdf FIELD VALUE OUT.pdf
-docsy-cli mcp";
+docsy-cli mcp
+docsy-cli lock IN.pdf PASSWORD OUT.pdf
+docsy-cli unlock IN.pdf PASSWORD OUT.pdf";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,6 +52,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("no such field".into());
             }
             doc.save(out)?;
+        }
+        ["lock", input, password, out] => {
+            docsy::lock::lock(&Document::load(input)?, password)?.save(out)?;
+        }
+        ["unlock", input, password, out] => {
+            docsy::lock::load(input.as_ref(), password)?.save(out)?;
         }
         ["mcp"] => docsy::mcp::serve()?,
         _ => return Err(USAGE.into()),

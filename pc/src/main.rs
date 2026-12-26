@@ -8,6 +8,8 @@ struct Viewer {
     path: Option<PathBuf>,
     pdf: Option<Pdf>,
     text: String,
+    password: String,
+    locked: Option<PathBuf>,
     doc: Vec<docsy::docx::Para>,
     shaper: Option<docsy::shape::Shaper>,
     blocks: Vec<egui::TextureHandle>,
@@ -20,19 +22,26 @@ struct Viewer {
 
 impl Viewer {
     fn open(&mut self, path: PathBuf) {
-        *self = Viewer { zoom: 1.25, dark: self.dark, ..Default::default() };
+        self.open_with(path, String::new());
+    }
+
+    fn open_with(&mut self, path: PathBuf, password: String) {
+        *self = Viewer { zoom: 1.25, dark: self.dark, password, ..Default::default() };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         let result = match ext.as_str() {
             "docx" => docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d),
             "pdf" => std::fs::read(&path)
                 .map_err(|e| e.to_string())
-                .and_then(docsy::open_pdf)
+                .and_then(|b| docsy::open_pdf(b, &self.password))
                 .map(|p| self.pdf = Some(p)),
             _ => Err("Only PDF and DOCX are supported".into()),
         };
         match result {
             Ok(()) => self.path = Some(path),
-            Err(e) => self.text = e,
+            Err(e) => {
+                self.text = e;
+                self.locked = (ext == "pdf").then_some(path);
+            }
         }
     }
 
@@ -40,7 +49,7 @@ impl Viewer {
         let Some(path) = &self.path else { return };
         let name = format!("docsy-edit{}", std::env::consts::EXE_SUFFIX);
         let started = std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe.with_file_name(name)).arg(path).spawn());
+            .and_then(|exe| std::process::Command::new(exe.with_file_name(name)).arg(path).env("DOCSY_PASSWORD", &self.password).spawn());
         if started.is_ok() {
             // Close the viewer so only the editor uses RAM.
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -155,6 +164,13 @@ impl eframe::App for Viewer {
                 }
                 None => {
                     ui.label(&self.text);
+                    if let Some(path) = self.locked.clone() {
+                        ui.add(egui::TextEdit::singleline(&mut self.password).password(true).hint_text("Password"));
+                        if ui.button("Unlock").clicked() {
+                            let password = std::mem::take(&mut self.password);
+                            self.open_with(path, password);
+                        }
+                    }
                 }
             });
         });

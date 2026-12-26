@@ -11,6 +11,7 @@ struct Editor {
     tex: Option<egui::TextureHandle>,
     status: String,
     mark: String,
+    secret: String,
     tool: Tool,
     stroke: Vec<egui::Pos2>,
     scale: f32,
@@ -97,7 +98,7 @@ impl eframe::App for Editor {
                 .clone()
                 .save_to(&mut bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|_| docsy::open_pdf(bytes));
+                .and_then(|_| docsy::open_pdf(bytes, ""));
             match pdf {
                 Ok(pdf) => {
                     let index = (self.page.clamp(1, pdf.pages().len() as u32) - 1) as usize;
@@ -123,6 +124,13 @@ impl eframe::App for Editor {
                 }
                 if ui.button("Extract page").clicked() {
                     self.status = save(docsy::ops::extract(&self.doc, self.page));
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.secret).password(true).hint_text("Password").desired_width(110.0));
+                if ui.button("Save locked").clicked() {
+                    self.status = match docsy::lock::lock(&self.doc, &self.secret) {
+                        Ok(locked) => save(locked),
+                        Err(err) => err.to_string(),
+                    };
                 }
                 if ui.button("Export").clicked() {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Word or Markdown", &["docx", "md"]).save_file() {
@@ -276,7 +284,9 @@ impl eframe::App for Editor {
 
 fn save(mut doc: Document) -> String {
     let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).save_file() else { return String::new() };
-    doc.compress();
+    if !doc.is_encrypted() {
+        doc.compress();
+    }
     match doc.save(path) {
         Ok(_) => "Saved".into(),
         Err(e) => e.to_string(),
@@ -285,8 +295,9 @@ fn save(mut doc: Document) -> String {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os().nth(1).ok_or("usage: docsy-edit file.pdf")?;
-    let doc = Document::load(path)?;
-    let app = Editor { doc, undo: Vec::new(), page: 1, tex: None, status: String::new(), mark: "CONFIDENTIAL".into(), tool: Tool::View, stroke: Vec::new(), scale: 1.0, items: Vec::new(), fields: Vec::new() };
+    let password = std::env::var("DOCSY_PASSWORD").unwrap_or_default();
+    let doc = docsy::lock::load(path.as_ref(), &password)?;
+    let app = Editor { doc, undo: Vec::new(), page: 1, tex: None, status: String::new(), mark: "CONFIDENTIAL".into(), tool: Tool::View, stroke: Vec::new(), scale: 1.0, items: Vec::new(), fields: Vec::new(), secret: password };
     eframe::run_native("Docsy Editor", Default::default(), Box::new(|cc| {
         docsy::theme(&cc.egui_ctx);
         Ok(Box::new(app))

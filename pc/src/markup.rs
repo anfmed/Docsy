@@ -78,7 +78,7 @@ pub fn redact(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32)) -
     let id = *doc.get_pages().get(&page).ok_or("no such page")?;
     let mut bytes = Vec::new();
     doc.clone().save_to(&mut bytes)?;
-    let pdf = crate::open_pdf(bytes)?;
+    let pdf = crate::open_pdf(bytes, "")?;
     let index = page as usize - 1;
     let (w, h) = pdf.pages()[index].render_dimensions();
     let image = crate::draw(&pdf, index, 2.0, false);

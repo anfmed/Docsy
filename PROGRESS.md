@@ -3,8 +3,9 @@ Done: viewer, separate editor, rotate/delete/undo, merge, extract page, watermar
 
 Also done: page search, Markdown/DOCX text export, sticky notes, text form fill (CLI), MCP (text, search, export, watermark).
 
+Also done: CI stale-file fix, PC encrypt and password open (viewer, editor, CLI).
 Also done: shaped Bangla/bold DOCX view (cosmic-text), Android lock and merge (not compiled yet).
-Still open: Bangla editing, PC encrypt, Android parity (watermark, markup, text edit), DOCX tables/images/editing, image replace/move, OCR, icons.
+Still open: Bangla editing, Android parity (watermark, markup, text edit), DOCX tables/images/editing, image replace/move, OCR, icons.
 Also done: viewer thumbnails, DOCX headings/italic/underline/bullets view, form fill panel, Ctrl+S, Ctrl+Z.
 Also done: edit existing text (simple fonts, ASCII), delete images.
 Also done: highlight, freehand draw/signature, redaction (page rasterised), tool sidebar.

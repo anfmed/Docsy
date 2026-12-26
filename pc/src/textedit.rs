@@ -27,7 +27,7 @@ fn resources(doc: &Document, id: ObjectId) -> Dictionary {
 
 fn page(doc: &Document, number: u32) -> Res<(ObjectId, Content)> {
     let id = *doc.get_pages().get(&number).ok_or("no such page")?;
-    Ok((id, Content::decode(&doc.get_page_content(id)?)?))
+    Ok((id, Content::decode(&doc.get_page_content(id))?))
 }
 
 /// Text runs that can be edited (simple fonts, English characters) and images.

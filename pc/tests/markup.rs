@@ -22,6 +22,6 @@ fn mapping_marks_and_redaction() {
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     assert!(!bytes.windows(6).any(|w| w == b"SECRET"));
-    let image = docsy::draw(&docsy::open_pdf(bytes).unwrap(), 0, 1.0, false);
+    let image = docsy::draw(&docsy::open_pdf(bytes, "").unwrap(), 0, 1.0, false);
     assert_eq!(image.pixels[10 * image.size[0] + 10].r(), 0);
 }

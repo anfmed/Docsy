@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(one.get_pages().len(), 1);
         let mut bytes = Vec::new();
         one.save_to(&mut bytes).unwrap();
-        let image = crate::draw(&crate::open_pdf(bytes).unwrap(), 0, 1.0, false);
+        let image = crate::draw(&crate::open_pdf(bytes, "").unwrap(), 0, 1.0, false);
         assert_eq!(image.size, [200, 200]);
         assert!(image.pixels.iter().any(|p| p.r() < 250), "watermark not drawn");
     }

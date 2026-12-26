@@ -1,4 +1,5 @@
 pub mod docx;
+pub mod lock;
 pub mod markup;
 pub mod mcp;
 pub mod ops;
@@ -29,8 +30,8 @@ pub fn theme(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-pub fn open_pdf(bytes: Vec<u8>) -> Result<Pdf, String> {
-    Pdf::new(bytes).map_err(|_| "Cannot open this PDF (damaged or password protected)".into())
+pub fn open_pdf(bytes: Vec<u8>, password: &str) -> Result<Pdf, String> {
+    Pdf::new_with_password(bytes, password).map_err(|_| "Cannot open this PDF. It is damaged or needs a password.".into())
 }
 
 pub fn draw(pdf: &Pdf, index: usize, zoom: f32, invert: bool) -> ColorImage {
