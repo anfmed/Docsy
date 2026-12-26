@@ -16,6 +16,48 @@ impl Default for Shaper {
 
 impl Shaper {
     pub fn render(&mut self, para: &Para, width: usize, zoom: f32, ink: [u8; 3]) -> ColorImage {
+        if !para.cells.is_empty() {
+            let cell = (width / para.cells.len()).max(24);
+            let parts: Vec<ColorImage> = para.cells.iter().map(|c| self.render(c, cell - 12, zoom, ink)).collect();
+            let height = parts.iter().map(|p| p.size[1]).max().unwrap_or(0) + 8;
+            let width = width.max(cell * parts.len());
+            let mut image = ColorImage::new([width, height], Color32::TRANSPARENT);
+            for (i, part) in parts.iter().enumerate() {
+                for (y, line) in part.pixels.chunks(part.size[0]).enumerate() {
+                    let start = (y + 4) * width + i * cell + 6;
+                    image.pixels[start..start + line.len()].copy_from_slice(line);
+                }
+            }
+            for y in 0..height {
+                for x in 0..cell * parts.len() {
+                    if y == 0 || y == height - 1 || x % cell == 0 || x == cell * parts.len() - 1 {
+                        image.pixels[y * width + x] = Color32::GRAY;
+                    }
+                }
+            }
+            return image;
+        }
+        if let Ok(picture) = image::load_from_memory(&para.picture) {
+            if !para.runs.is_empty() {
+                // Text first, then the picture under it.
+                let text = Para { heading: para.heading, bullet: para.bullet, runs: para.runs.iter()
+                    .map(|r| crate::docx::Run { text: r.text.clone(), bold: r.bold, italic: r.italic, underline: r.underline }).collect(),
+                    ..Default::default() };
+                let mut top = self.render(&text, width, zoom, ink);
+                let only = Para { image: para.image.clone(), picture: para.picture.clone(), ..Default::default() };
+                let bottom = self.render(&only, width, zoom, ink);
+                for line in bottom.pixels.chunks(bottom.size[0]) {
+                    top.pixels.extend_from_slice(line);
+                    top.pixels.extend(std::iter::repeat(Color32::TRANSPARENT).take(width - line.len()));
+                }
+                top.size[1] += bottom.size[1];
+                return top;
+            }
+            let max = width as u32;
+            let small = if picture.width() > max { picture.thumbnail(max, 2000) } else { picture }.to_rgba8();
+            let size = [small.width() as usize, small.height() as usize];
+            return ColorImage::from_rgba_unmultiplied(size, &small);
+        }
         let size = zoom * match para.heading { 0 => 16.0, 1 => 30.0, 2 => 23.0, _ => 19.0 };
         let base = Attrs::new();
         let mut spans: Vec<(&str, Attrs)> = Vec::new();

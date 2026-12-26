@@ -8,6 +8,7 @@ struct Viewer {
     path: Option<PathBuf>,
     pdf: Option<Pdf>,
     text: String,
+    panels: docsy::about::Panels,
     password: String,
     locked: Option<PathBuf>,
     doc: Vec<docsy::docx::Para>,
@@ -26,7 +27,7 @@ impl Viewer {
     }
 
     fn open_with(&mut self, path: PathBuf, password: String) {
-        *self = Viewer { zoom: 1.25, dark: self.dark, password, ..Default::default() };
+        *self = Viewer { zoom: 1.25, dark: self.dark, panels: std::mem::take(&mut self.panels), password, ..Default::default() };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         let result = match ext.as_str() {
             "docx" => docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d),
@@ -75,17 +76,17 @@ impl eframe::App for Viewer {
         });
         egui::TopBottomPanel::top("bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open").clicked() {
+                if ui.button("\u{1f4c2} Open").clicked() {
                     if let Some(p) = rfd::FileDialog::new().add_filter("Documents", &["pdf", "docx"]).pick_file() {
                         self.open(p);
                     }
                 }
                 if count > 0 {
-                    if ui.button("<").clicked() {
+                    if ui.button("\u{25c0}").clicked() {
                         page = page.saturating_sub(1);
                     }
                     ui.label(format!("{} / {}", self.page + 1, count));
-                    if ui.button(">").clicked() {
+                    if ui.button("\u{25b6}").clicked() {
                         page += 1;
                     }
                     if ui.button("-").clicked() {
@@ -95,10 +96,11 @@ impl eframe::App for Viewer {
                         zoom *= 1.2;
                     }
                     ui.checkbox(&mut dark, "Night");
-                    if self.pdf.is_some() && ui.button("Edit").clicked() {
+                    if (self.pdf.is_some() || !self.doc.is_empty()) && ui.button("\u{270f} Edit").clicked() {
                         self.edit(ctx);
                     }
                 }
+                self.panels.bar(ui);
             });
         });
         if let Some(pdf) = self.pdf.as_ref().filter(|_| count > 1) {
@@ -126,6 +128,7 @@ impl eframe::App for Viewer {
                 });
             });
         }
+        self.panels.show(ctx);
         page = page.min(count.saturating_sub(1));
         if (page, zoom, dark) != (self.page, self.zoom, self.dark) {
             (self.page, self.zoom, self.dark, self.tex) = (page, zoom, dark, None);
@@ -182,7 +185,13 @@ fn main() -> eframe::Result {
     if let Some(p) = std::env::args_os().nth(1) {
         app.open(p.into());
     }
-    eframe::run_native("Docsy", Default::default(), Box::new(|cc| {
+    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap_or_default().to_rgba8();
+    let icon = egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_icon(icon).with_inner_size([1100.0, 750.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Docsy", options, Box::new(|cc| {
         docsy::theme(&cc.egui_ctx);
         Ok(Box::new(app))
     }))

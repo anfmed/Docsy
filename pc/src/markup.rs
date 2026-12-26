@@ -10,6 +10,7 @@ pub enum Tool {
     Redact,
     Text,
     Form,
+    Write,
 }
 
 fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
@@ -35,15 +36,40 @@ pub fn to_pdf(area: [f32; 4], rotate: i64, u: f32, v: f32) -> (f32, f32) {
     }
 }
 
-/// Highlight a dragged box, or draw a freehand line (also used for signatures).
-pub fn mark(doc: &mut Document, page: u32, tool: Tool, points: &[(f32, f32)]) -> Res<()> {
-    let id = *doc.get_pages().get(&page).ok_or("no such page")?;
+/// The visible box and rotation of a page.
+pub fn frame(doc: &Document, id: ObjectId) -> ([f32; 4], i64) {
     let area = inherited(doc, id, b"CropBox")
         .or_else(|| inherited(doc, id, b"MediaBox"))
         .and_then(|o| o.as_array().ok().map(|a| a.iter().filter_map(|n| n.as_float().ok()).collect::<Vec<_>>()))
         .and_then(|a| <[f32; 4]>::try_from(a).ok())
         .unwrap_or([0.0, 0.0, 612.0, 792.0]);
-    let rotate = inherited(doc, id, b"Rotate").and_then(|o| o.as_i64().ok()).unwrap_or(0);
+    (area, inherited(doc, id, b"Rotate").and_then(|o| o.as_i64().ok()).unwrap_or(0))
+}
+
+/// Draw extra content over a page, registering one resource it uses.
+pub fn append(doc: &mut Document, id: ObjectId, ops: &str, kind: &str, name: &str, value: Object) -> Res<()> {
+    let mut resources = inherited(doc, id, b"Resources").and_then(|o| o.as_dict().ok().cloned()).unwrap_or_default();
+    let mut group = resources
+        .get(kind.as_bytes())
+        .ok()
+        .and_then(|o| doc.dereference(o).ok())
+        .and_then(|x| x.1.as_dict().ok().cloned())
+        .unwrap_or_default();
+    group.set(name, value);
+    resources.set(kind, group);
+    let mut contents: Vec<Object> = vec![doc.add_object(Stream::new(dictionary! {}, b"q".to_vec())).into()];
+    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
+    contents.push(doc.add_object(Stream::new(dictionary! {}, format!("Q q {ops} Q").into_bytes())).into());
+    let dict = doc.get_object_mut(id)?.as_dict_mut()?;
+    dict.set("Resources", resources);
+    dict.set("Contents", contents);
+    Ok(())
+}
+
+/// Highlight a dragged box, or draw a freehand line (also used for signatures).
+pub fn mark(doc: &mut Document, page: u32, tool: Tool, points: &[(f32, f32)]) -> Res<()> {
+    let id = *doc.get_pages().get(&page).ok_or("no such page")?;
+    let (area, rotate) = frame(doc, id);
     let p: Vec<(f32, f32)> = points.iter().map(|&(u, v)| to_pdf(area, rotate, u, v)).collect();
     let (Some(&a), Some(&b)) = (p.first(), p.last()) else { return Ok(()) };
     let ops = if tool == Tool::Highlight {
@@ -53,23 +79,8 @@ pub fn mark(doc: &mut Document, page: u32, tool: Tool, points: &[(f32, f32)]) ->
         format!("0.05 0.1 0.45 RG 1.8 w 1 J 1 j {} {} m{line} S", a.0, a.1)
     };
 
-    let mut resources = inherited(doc, id, b"Resources").and_then(|o| o.as_dict().ok().cloned()).unwrap_or_default();
-    let mut states = resources
-        .get(b"ExtGState")
-        .ok()
-        .and_then(|o| doc.dereference(o).ok())
-        .and_then(|x| x.1.as_dict().ok().cloned())
-        .unwrap_or_default();
-    states.set("DocsyHL", dictionary! { "Type" => "ExtGState", "BM" => "Multiply" });
-    resources.set("ExtGState", states);
-    let mut contents: Vec<Object> = vec![doc.add_object(Stream::new(dictionary! {}, b"q".to_vec())).into()];
-    contents.extend(doc.get_page_contents(id).into_iter().map(Object::from));
-    let end = format!("Q q {ops} Q").into_bytes();
-    contents.push(doc.add_object(Stream::new(dictionary! {}, end)).into());
-    let dict = doc.get_object_mut(id)?.as_dict_mut()?;
-    dict.set("Resources", resources);
-    dict.set("Contents", contents);
-    Ok(())
+    let multiply = dictionary! { "Type" => "ExtGState", "BM" => "Multiply" };
+    append(doc, id, &ops, "ExtGState", "DocsyHL", multiply.into())
 }
 
 /// Replace the page with a picture of itself with the box blacked out,

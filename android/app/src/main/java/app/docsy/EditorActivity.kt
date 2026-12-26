@@ -8,6 +8,9 @@ import android.widget.*
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 
@@ -72,6 +75,31 @@ class EditorActivity : Activity() {
         button("Add another PDF") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 3)
+        }
+        val mark = EditText(this).apply { hint = "Watermark text (English)" }
+        root.addView(mark)
+        button("Watermark all pages") { d ->
+            val text = mark.text.toString()
+            if (text.isNotBlank()) {
+                status.text = try {
+                    for (page in d.pages) {
+                        val box = page.cropBox
+                        PDPageContentStream(d, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
+                            it.beginText()
+                            it.setFont(PDType1Font.HELVETICA, 48f)
+                            it.setNonStrokingColor(190, 190, 190)
+                            val shift = text.length * 48f * 0.3f * 0.707f
+                            it.setTextMatrix(Matrix.getRotateInstance(Math.PI / 4,
+                                box.lowerLeftX + box.width / 2 - shift, box.lowerLeftY + box.height / 2 - shift))
+                            it.showText(text)
+                            it.endText()
+                        }
+                    }
+                    "Watermark added"
+                } catch (e: Exception) {
+                    "Cannot add: ${e.message}"
+                }
+            }
         }
         button("Save as") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)

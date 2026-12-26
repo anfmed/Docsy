@@ -1,7 +1,7 @@
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 /// Copy attributes inherited from parent nodes onto each page.
-fn flatten(doc: &mut Document) {
+pub fn flatten(doc: &mut Document) {
     for id in doc.get_pages().into_values() {
         for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
             let mut node = Some(id);

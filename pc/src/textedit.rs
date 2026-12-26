@@ -118,3 +118,65 @@ pub fn delete_image(doc: &mut Document, number: u32, at: usize) -> Res<()> {
     content.operations.remove(at);
     write(doc, id, content)
 }
+
+/// Current transform (a b c d) in effect at an operator.
+fn matrix_at(ops: &[Operation], at: usize) -> [f32; 4] {
+    let mut m = [1.0, 0.0, 0.0, 1.0];
+    let mut stack = Vec::new();
+    for op in &ops[..at] {
+        match op.operator.as_str() {
+            "q" => stack.push(m),
+            "Q" => m = stack.pop().unwrap_or(m),
+            "cm" => {
+                let n: Vec<f32> = op.operands.iter().filter_map(|o| o.as_float().ok()).collect();
+                if let [a, b, c, d, ..] = n[..] {
+                    m = [a * m[0] + b * m[2], a * m[1] + b * m[3], c * m[0] + d * m[2], c * m[1] + d * m[3]];
+                }
+            }
+            _ => {}
+        }
+    }
+    m
+}
+
+/// Move an image by (dx, dy) in page units (y up) and resize it from its lower left corner.
+pub fn move_image(doc: &mut Document, number: u32, at: usize, dx: f32, dy: f32, scale: f32) -> Res<()> {
+    let (id, mut content) = page(doc, number)?;
+    let op = content.operations.get(at).filter(|o| o.operator == "Do").ok_or("image not found")?.clone();
+    let [a, b, c, d] = matrix_at(&content.operations, at);
+    let det = a * d - b * c;
+    if det.abs() < 1e-6 || scale <= 0.0 {
+        return Err("this image cannot be moved".into());
+    }
+    let (x, y) = ((dx * d - dy * c) / det, (dy * a - dx * b) / det);
+    let cm = Operation::new("cm", [scale, 0.0, 0.0, scale, x, y].map(Object::from).to_vec());
+    content.operations.splice(at..=at, [Operation::new("q", vec![]), cm, op, Operation::new("Q", vec![])]);
+    write(doc, id, content)
+}
+
+/// Show a different picture in the same place.
+pub fn replace_image(doc: &mut Document, number: u32, at: usize, file: &std::path::Path) -> Res<()> {
+    let (id, mut content) = page(doc, number)?;
+    if content.operations.get(at).is_none_or(|o| o.operator != "Do") {
+        return Err("image not found".into());
+    }
+    let rgba = image::open(file)?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    // Transparent areas become white.
+    let rgb: Vec<u8> = rgba.pixels().flat_map(|p| {
+        let a = p[3] as u32;
+        [0, 1, 2].map(|i| ((p[i] as u32 * a + 255 * (255 - a)) / 255) as u8)
+    }).collect();
+    let mut stream = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64,
+        "Height" => h as i64, "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8 }, rgb);
+    stream.compress()?;
+    let picture = doc.add_object(stream);
+    let name = format!("DocsyIm{}", picture.0);
+    let mut res = resources(doc, id);
+    let mut xobjects = dict_of(doc, res.get(b"XObject").ok());
+    xobjects.set(name.as_str(), picture);
+    res.set("XObject", xobjects);
+    doc.get_object_mut(id)?.as_dict_mut()?.set("Resources", res);
+    content.operations[at].operands = vec![Object::Name(name.into_bytes())];
+    write(doc, id, content)
+}

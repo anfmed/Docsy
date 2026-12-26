@@ -18,7 +18,36 @@ class ViewerActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val uri = intent.data
-        if (uri != null) show(uri) else pick()
+        if (uri != null) show(uri) else home()
+        Brand.refresh(this)
+        Brand.welcome(this)
+    }
+
+    private fun home() {
+        val root = FrameLayout(this)
+        root.addView(Button(this).apply {
+            text = "Open PDF or DOCX"
+            setOnClickListener { pick() }
+        }, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
+        // Support sits in the free top corner.
+        root.addView(Button(this).apply {
+            text = "\u2665 Support"
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF4F6EF7.toInt())
+            setTextColor(Color.WHITE)
+            setOnClickListener { Brand.open(this@ViewerActivity, Brand.supportUrl(this@ViewerActivity)) }
+        }, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.END))
+        setContentView(root)
+    }
+
+    override fun onCreateOptionsMenu(menu: android.view.Menu): Boolean {
+        menu.add(0, 1, 0, "Feedback")
+        menu.add(0, 2, 1, "About")
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
+        if (item.itemId == 1) Brand.feedback(this) else Brand.about(this)
+        return true
     }
 
     private fun pick() {
@@ -28,7 +57,7 @@ class ViewerActivity : Activity() {
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         val uri = data?.data
-        if (uri != null) show(uri) else finish()
+        if (uri != null) show(uri)
     }
 
     private fun show(uri: Uri) {

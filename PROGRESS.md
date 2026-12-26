@@ -19,3 +19,8 @@ Old list:
 6. OCR
 7. MCP server
 8. UI polish (icons, sidebar, thumbnails), Android parity
+
+Mandatory in every build: Welcome, About, Support button, AUS links, Feedback, Aethryon Labs branding.
+Done: DOCX tables and pictures, PDF image move/resize/replace, Android watermark (not compiled), icons.
+Also done: page move/blank/number, find and replace, added Bangla text on PDF, OCR via installed Tesseract, DOCX run-level text editing.
+Next: editing existing Bangla PDF text, Android highlight/signature/text edit, tests for welcome/cache.
