@@ -1,5 +1,5 @@
 name: CI
-on: [push, pull_request, workflow_dispatch]
+on: workflow_dispatch # manual run only, saves Actions minutes
 jobs:
   pc:
     strategy:
@@ -18,10 +18,11 @@ jobs:
         working-directory: pc
       - uses: actions/upload-artifact@v4
         with:
-          name: patabahar-${{ runner.os }}
+          name: docsy-${{ runner.os }}
           path: |
-            pc/target/release/patabahar
-            pc/target/release/patabahar-edit
+            pc/target/release/docsy
+            pc/target/release/docsy-edit
+            pc/target/release/docsy-cli
             pc/target/release/*.exe
   android:
     runs-on: ubuntu-latest
@@ -35,5 +36,5 @@ jobs:
         working-directory: android
       - uses: actions/upload-artifact@v4
         with:
-          name: patabahar-android
+          name: docsy-android
           path: android/app/build/outputs/apk/debug/*.apk

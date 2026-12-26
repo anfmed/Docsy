@@ -3,10 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "app.patabahar"
+    namespace = "app.docsy"
     compileSdk = 35
     defaultConfig {
-        applicationId = "app.patabahar"
+        applicationId = "app.docsy"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

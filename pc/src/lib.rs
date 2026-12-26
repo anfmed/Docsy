@@ -1,9 +1,33 @@
-use eframe::egui::ColorImage;
+pub mod docx;
+pub mod markup;
+pub mod mcp;
+pub mod ops;
+pub mod shape;
+pub mod textedit;
+pub mod tools;
+
+use eframe::egui::{self, Color32, ColorImage};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use std::{io::Read, path::Path};
+
+/// Shared look: soft dark surfaces, one accent, roomy controls.
+pub fn theme(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    let v = &mut style.visuals;
+    *v = egui::Visuals::dark();
+    v.panel_fill = Color32::from_rgb(24, 26, 32);
+    v.selection.bg_fill = Color32::from_rgb(79, 110, 247);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(58, 66, 92);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+        w.rounding = 8.0.into();
+    }
+    ctx.set_style(style);
+}
 
 pub fn open_pdf(bytes: Vec<u8>) -> Result<Pdf, String> {
     Pdf::new(bytes).map_err(|_| "Cannot open this PDF (damaged or password protected)".into())
