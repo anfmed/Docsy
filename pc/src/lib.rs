@@ -7,6 +7,7 @@ pub mod glyphs;
 pub mod lock;
 pub mod markup;
 pub mod mcp;
+pub mod office;
 pub mod ops;
 pub mod pages;
 pub mod shape;
@@ -24,6 +25,13 @@ use std::{io::Read, path::Path};
 pub fn theme(ctx: &egui::Context) {
     // Ctrl +/- zooms the page, not the whole window.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    // The Windows interface font, when present.
+    if let Ok(data) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("system".into(), egui::FontData::from_owned(data));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "system".into());
+        ctx.set_fonts(fonts);
+    }
     themed(ctx, true);
 }
 
@@ -105,4 +113,11 @@ mod tests {
         let xml = "<w:p><w:r><w:t>A &amp; B</w:t></w:r></w:p>";
         assert_eq!(super::xml_text(xml), "A & B\n");
     }
+}
+
+pub fn window(size: [f32; 2]) -> eframe::NativeOptions {
+    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap_or_default().to_rgba8();
+    let icon = egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() };
+    let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size(size).with_min_inner_size([900.0, 560.0]);
+    eframe::NativeOptions { viewport, ..Default::default() }
 }

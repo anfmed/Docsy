@@ -40,9 +40,7 @@ impl Shaper {
         if let Ok(picture) = image::load_from_memory(&para.picture) {
             if !para.runs.is_empty() {
                 // Text first, then the picture under it.
-                let text = Para { heading: para.heading, bullet: para.bullet, runs: para.runs.iter()
-                    .map(|r| crate::docx::Run { text: r.text.clone(), bold: r.bold, italic: r.italic, underline: r.underline }).collect(),
-                    ..Default::default() };
+                let text = Para { heading: para.heading, bullet: para.bullet, align: para.align, runs: para.runs.clone(), ..Default::default() };
                 let mut top = self.render(&text, width, zoom, ink);
                 let only = Para { image: para.image.clone(), picture: para.picture.clone(), ..Default::default() };
                 let bottom = self.render(&only, width, zoom, ink);
@@ -58,7 +56,10 @@ impl Shaper {
             let size = [small.width() as usize, small.height() as usize];
             return ColorImage::from_rgba_unmultiplied(size, &small);
         }
-        let size = zoom * match para.heading { 0 => 16.0, 1 => 30.0, 2 => 23.0, _ => 19.0 };
+        let largest = para.runs.iter().map(|r| r.size).fold(0.0, f32::max);
+        let size = zoom * if largest > 0.0 { largest.min(72.0) * 1.33 } else {
+            match para.heading { 0 => 16.0, 1 => 30.0, 2 => 23.0, _ => 19.0 }
+        };
         let base = Attrs::new();
         let mut spans: Vec<(&str, Attrs)> = Vec::new();
         if para.bullet {
@@ -72,12 +73,20 @@ impl Shaper {
             if run.italic {
                 attrs = attrs.style(Style::Italic);
             }
+            // Near black keeps the theme's text colour, so it stays readable on dark pages.
+            if let Some([r, g, b]) = run.color.filter(|c| c.iter().any(|&v| v > 60)) {
+                attrs = attrs.color(Color::rgb(r, g, b));
+            }
             spans.push((&run.text, attrs));
         }
         let line = size * 1.6;
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
         buffer.set_size(&mut self.fonts, Some(width as f32), None);
         buffer.set_rich_text(&mut self.fonts, spans, base, Shaping::Advanced);
+        let align = [cosmic_text::Align::Left, cosmic_text::Align::Center, cosmic_text::Align::Right][para.align.min(2) as usize];
+        for l in &mut buffer.lines {
+            l.set_align(Some(align));
+        }
         buffer.shape_until_scroll(&mut self.fonts, false);
         let lines = buffer.layout_runs().count().max(1);
         let height = ((lines as f32 * line).ceil() as usize).min(4000);

@@ -16,6 +16,9 @@ import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 
 class EditorActivity : Activity() {
     private var doc: PDDocument? = null
+    private var strip: HorizontalScrollView? = null
+    private var field: EditText? = null
+    private var locked = false
     private val added = mutableListOf<PDDocument>()
 
     override fun onCreate(state: Bundle?) {
@@ -26,10 +29,12 @@ class EditorActivity : Activity() {
             hint = "Page number"
             inputType = InputType.TYPE_CLASS_NUMBER
         }
+        field = number
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(status)
             addView(number)
+            addView(thumbnails(number).also { strip = it })
         }
         try {
             doc = contentResolver.openInputStream(intent.data!!).use { PDDocument.load(it) }
@@ -40,7 +45,7 @@ class EditorActivity : Activity() {
         fun button(label: String, action: (PDDocument) -> Unit) =
             root.addView(Button(this).apply {
                 text = label
-                setOnClickListener { doc?.let(action) }
+                setOnClickListener { doc?.let { action(it); if (label == "Lock with password") locked = true; refresh() } }
             })
         fun index(d: PDDocument) = number.text.toString().toIntOrNull()?.minus(1)?.takeIf { it in 0 until d.numberOfPages }
         button("Rotate page") { d ->
@@ -109,7 +114,54 @@ class EditorActivity : Activity() {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "edited.pdf"), 2)
         }
-        setContentView(root)
+        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(Ui.polish(root)) })
+    }
+
+    /** The document as it is now, or the opened file before any change. */
+    private fun source(): android.os.ParcelFileDescriptor {
+        val d = doc
+        if (strip == null || d == null) return contentResolver.openFileDescriptor(intent.data!!, "r")!!
+        val file = java.io.File(cacheDir, "preview.pdf")
+        d.save(file)
+        return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    private fun refresh() {
+        val old = strip ?: return
+        val parent = old.parent as? android.view.ViewGroup ?: return
+        // A locked document cannot be saved twice, so keep the last pictures then.
+        if (locked || doc?.encryption?.let { true } == true) return
+        val at = parent.indexOfChild(old)
+        val new = thumbnails(field!!)
+        parent.removeViewAt(at)
+        parent.addView(new, at)
+        strip = new
+    }
+
+    /** Tap a page picture to choose it. */
+    private fun thumbnails(number: EditText): HorizontalScrollView {
+        val row = LinearLayout(this)
+        try {
+            android.graphics.pdf.PdfRenderer(source()).use { r ->
+                for (i in 0 until minOf(r.pageCount, 60)) {
+                    r.openPage(i).use { page ->
+                        val w = Ui.dp(this, 72)
+                        val bmp = android.graphics.Bitmap.createBitmap(w, maxOf(1, w * page.height / page.width), android.graphics.Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        row.addView(ImageView(this).apply {
+                            setImageBitmap(bmp)
+                            setPadding(6, 6, 6, 6)
+                            contentDescription = "Page ${i + 1}"
+                            setOnClickListener { number.setText("${i + 1}") }
+                        })
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // The number box still works without pictures.
+        }
+        return HorizontalScrollView(this).apply { addView(row) }
     }
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
@@ -121,6 +173,7 @@ class EditorActivity : Activity() {
                 added.add(other)
                 PDFMergerUtility().appendDocument(doc!!, other)
                 Toast.makeText(this, "Added. ${doc!!.numberOfPages} pages now", Toast.LENGTH_LONG).show()
+                refresh()
             } catch (e: Exception) {
                 Toast.makeText(this, "Cannot add: ${e.message}", Toast.LENGTH_LONG).show()
             }

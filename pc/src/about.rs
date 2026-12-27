@@ -43,7 +43,7 @@ fn open(ctx: &egui::Context, url: String) {
 impl Panels {
     /// Buttons for the right end of the top bar.
     pub fn bar(&mut self, ui: &mut egui::Ui) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        {
             ui.menu_button("Menu", |ui| {
                 if cfg!(windows) && ui.button("Add to \"Open with\"").clicked() {
                     let _ = brand::register_file_types();
@@ -63,7 +63,7 @@ impl Panels {
             if ui.add(egui::Button::new(text).fill(accent)).clicked() {
                 open(ui.ctx(), brand::links().support);
             }
-        });
+        }
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {

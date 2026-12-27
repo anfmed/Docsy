@@ -6,6 +6,8 @@ use std::path::PathBuf;
 #[derive(Default)]
 struct Viewer {
     path: Option<PathBuf>,
+    converted: Option<PathBuf>,
+    converting: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     pdf: Option<Pdf>,
     text: String,
     panels: docsy::about::Panels,
@@ -37,9 +39,18 @@ impl Viewer {
     fn open_with(&mut self, path: PathBuf, password: String) {
         *self = Viewer { zoom: 1.25, dark: self.dark, panels: std::mem::take(&mut self.panels), light: self.light, password, ..Default::default() };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if ext == "docx" {
+            let (send, receive) = std::sync::mpsc::channel();
+            let source = path.clone();
+            std::thread::spawn(move || {
+                let _ = send.send(docsy::office::to_pdf(&source));
+            });
+            (self.converting, self.path) = (Some(receive), Some(path));
+            self.text = "Opening...".into();
+            return;
+        }
         let result = match ext.as_str() {
-            "docx" => docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d),
-            "pdf" => std::fs::read(&path)
+"pdf" => std::fs::read(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|b| docsy::open_pdf(b, &self.password))
                 .map(|p| self.pdf = Some(p)),
@@ -54,6 +65,28 @@ impl Viewer {
                 self.text = e;
                 self.locked = (ext == "pdf").then_some(path);
             }
+        }
+    }
+
+    /// Show the converted file, or the built-in DOCX view if conversion failed.
+    fn finish_conversion(&mut self, result: Result<PathBuf, String>) {
+        let Some(path) = self.path.clone() else { return };
+        let opened = match result {
+            Ok(pdf) => std::fs::read(&pdf)
+                .map_err(|e| e.to_string())
+                .and_then(|b| docsy::open_pdf(b, ""))
+                .map(|p| (self.pdf, self.converted) = (Some(p), Some(pdf))),
+            Err(_) if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx")) => {
+                docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d)
+            }
+            Err(e) => Err(e),
+        };
+        match opened {
+            Ok(()) => {
+                self.text.clear();
+                docsy::brand::remember(&path);
+            }
+            Err(e) => (self.text, self.path) = (e, None),
         }
     }
 
@@ -86,13 +119,43 @@ impl eframe::App for Viewer {
             }
         });
         egui::TopBottomPanel::top("bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("\u{1f4c2} Open").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("Documents", &["pdf", "docx"]).pick_file() {
-                        self.open(p);
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.panels.bar(ui);
+                ui.menu_button("View", |ui| {
+                    ui.checkbox(&mut dark, "Dark pages");
+                    if ui.checkbox(&mut self.light, "Light window").changed() {
+                        docsy::themed(ctx, !self.light);
                     }
-                }
-                if count > 0 {
+                    if let Some(pdf) = &self.pdf {
+                        if ui.button("Fit width").clicked() {
+                            let side = if count > 1 { 190.0 } else { 40.0 };
+                            zoom = (ctx.screen_rect().width() - side) / pdf.pages()[self.page].render_dimensions().0;
+                            ui.close_menu();
+                        }
+                        if ui.button("Page text").clicked() {
+                            self.page_text = Some(match self.converted.as_ref().or(self.path.as_ref()).map(|p| docsy::lock::load(p, &self.password)) {
+                                Some(Ok(d)) => docsy::tools::page_text(&d, self.page as u32 + 1),
+                                _ => "Cannot read the text".into(),
+                            });
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if ui.button("Open").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("Documents", &["pdf", "docx"]).pick_file() {
+                            self.open(p);
+                        }
+                    }
+                    if count == 0 {
+                        return;
+                    }
+                    let edit = egui::Button::new(egui::RichText::new("Edit").color(egui::Color32::WHITE)).fill(ui.visuals().selection.bg_fill);
+                    if ui.add(edit).clicked() {
+                        self.edit(ctx);
+                    }
+                    ui.separator();
                     if ui.button("\u{25c0}").clicked() {
                         page = page.saturating_sub(1);
                     }
@@ -100,53 +163,32 @@ impl eframe::App for Viewer {
                     if ui.button("\u{25b6}").clicked() {
                         page += 1;
                     }
-                    if ui.button("-").clicked() {
+                    if ui.button("\u{2212}").clicked() {
                         zoom /= 1.2;
                     }
+                    ui.label(format!("{:.0}%", zoom * 100.0));
                     if ui.button("+").clicked() {
                         zoom *= 1.2;
                     }
-                    ui.checkbox(&mut dark, "Night");
-                    if (self.pdf.is_some() || !self.doc.is_empty()) && ui.button("\u{270f} Edit").clicked() {
-                        self.edit(ctx);
-                    }
-                }
-                if self.pdf.is_some() {
-                    let field = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search").desired_width(130.0));
-                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.query.is_empty() {
-                        let loaded = self.path.as_ref().and_then(|p| docsy::lock::load(p, &self.password).ok());
-                        let hits = loaded.as_ref().map(|d| docsy::tools::search(d, &self.query)).unwrap_or_default();
-                        self.tex = None;
-                        // The next match after this page, wrapping around.
-                        match hits.iter().find(|&&p| p as usize > self.page + 1).or(hits.first()) {
-                            Some(&p) => {
-                                page = p as usize - 1;
-                                self.found = format!("{} pages match", hits.len());
+                    if self.pdf.is_some() {
+                        let field = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search").desired_width(140.0));
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.query.is_empty() {
+                            let loaded = self.converted.as_ref().or(self.path.as_ref()).and_then(|p| docsy::lock::load(p, &self.password).ok());
+                            let hits = loaded.map(|d| docsy::tools::search(&d, &self.query)).unwrap_or_default();
+                            self.tex = None;
+                            match hits.iter().find(|&&p| p as usize > self.page + 1).or(hits.first()) {
+                                Some(&p) => {
+                                    page = p as usize - 1;
+                                    self.found = format!("{} found", hits.len());
+                                }
+                                None => self.found = "Not found".into(),
                             }
-                            None => self.found = "Not found".into(),
                         }
+                        ui.label(&self.found);
                     }
-                    ui.label(&self.found);
-                    if ui.button("Text").on_hover_text("Select and copy this page's text").clicked() {
-                        self.page_text = Some(match self.path.as_ref().map(|p| docsy::lock::load(p, &self.password)) {
-                            Some(Ok(d)) => docsy::tools::page_text(&d, self.page as u32 + 1),
-                            _ => "Cannot read the text".into(),
-                        });
-                    }
-                    ui.separator();
-                    if ui.button("Fit width").clicked() {
-                        if let Some(pdf) = &self.pdf {
-                            let side = if count > 1 { 190.0 } else { 40.0 };
-                            zoom = (ctx.screen_rect().width() - side) / pdf.pages()[self.page].render_dimensions().0;
-                        }
-                    }
-                }
-                if ui.button("\u{25d1}").on_hover_text("Light or dark window").clicked() {
-                    self.light = !self.light;
-                    docsy::themed(ctx, !self.light);
-                }
-                self.panels.bar(ui);
+                });
             });
+            ui.add_space(4.0);
         });
         if let Some(pdf) = self.pdf.as_ref().filter(|_| count > 1) {
             let thumbs = &mut self.thumbs;
@@ -174,6 +216,16 @@ impl eframe::App for Viewer {
             });
         }
         self.panels.show(ctx);
+        if let Some(receive) = &self.converting {
+            match receive.try_recv() {
+                Ok(result) => {
+                    self.converting = None;
+                    self.finish_conversion(result);
+                    ctx.request_repaint();
+                }
+                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            }
+        }
         if let Some(text) = &self.page_text {
             let mut open = true;
             egui::Window::new("Page text").open(&mut open).default_width(460.0).show(ctx, |ui| {
@@ -261,6 +313,7 @@ impl eframe::App for Viewer {
                     }
                 }
                 None if !self.doc.is_empty() => {
+                    ui.colored_label(egui::Color32::from_rgb(230, 170, 40), "Simple view: the layout differs from Word. Install Microsoft Word or LibreOffice for the exact layout.");
                     // Day mode draws dark text on a white sheet.
                     let paper = if self.dark { ui.visuals().panel_fill } else { egui::Color32::WHITE };
                     egui::Frame::none().fill(paper).inner_margin(24.0).show(ui, |ui| {
@@ -313,12 +366,7 @@ fn main() -> eframe::Result {
     if let Some(p) = std::env::args_os().nth(1) {
         app.open(p.into());
     }
-    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap_or_default().to_rgba8();
-    let icon = egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(icon).with_inner_size([1100.0, 750.0]),
-        ..Default::default()
-    };
+    let options = docsy::window([1100.0, 750.0]);
     eframe::run_native("Docsy", options, Box::new(|cc| {
         docsy::theme(&cc.egui_ctx);
         Ok(Box::new(app))

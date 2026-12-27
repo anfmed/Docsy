@@ -57,7 +57,7 @@ class MarkupActivity : Activity() {
         try {
             doc = contentResolver.openInputStream(intent.data!!).use { PDDocument.load(it) }
             doc.save(work)
-            setContentView(root)
+            setContentView(Ui.polish(root).apply { setBackgroundColor(Ui.BG) })
             render()
         } catch (e: Exception) {
             Toast.makeText(this, "Cannot edit: ${e.message}", Toast.LENGTH_LONG).show()

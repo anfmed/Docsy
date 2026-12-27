@@ -39,3 +39,7 @@ Batch done: on-page text selection/copy and exact search highlight from renderer
 Next: real glyph widths, UI redesign, Android OCR, editing existing Bangla text, installer check.
 Batch done: PC edit a text line (any script, optional true removal), Android OCR (not compiled).
 Open: UI redesign, build check of Android and installer.
+Batch done: Android DOCX styles/header/footer/numbering/text box/page width, Android DOCX text edit and page thumbnails (not compiled), PC exact Word and .doc via LibreOffice.
+Next: built-in PC fallback styles, Android .doc, sidebar icons, background conversion.
+Batch done: Android per-page header/footer, anchored text boxes, live page previews, .doc text (not compiled); PC background conversion, fallback styles, sidebar icons.
+Requirement: DOCX must look as made in Word. PC uses Word, then LibreOffice, then a simple view. Android uses docx-preview (assets/word). Old .doc dropped by the owner.
