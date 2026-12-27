@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use docsy::extra;
+use docsy::extra::{self, ParaEdit};
 use docsy::markup::{self, Tool};
 use docsy::textedit::{self, Item};
 use eframe::egui;
@@ -14,6 +14,13 @@ struct Editor {
     mark: String,
     replacement: String,
     recognised: Option<String>,
+    job: Option<std::sync::mpsc::Receiver<Done>>,
+    title: String,
+    range: String,
+    line: Option<(String, Vec<[f32; 4]>)>,
+    remove_old: bool,
+    preview: Option<hayro::hayro_syntax::Pdf>,
+    thumbs: std::collections::HashMap<u32, egui::TextureHandle>,
     secret: String,
     tool: Tool,
     stroke: Vec<egui::Pos2>,
@@ -23,6 +30,17 @@ struct Editor {
 }
 
 impl Editor {
+    /// Run slow work off the UI thread.
+    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(work());
+            ctx.request_repaint();
+        });
+        self.job = Some(receive);
+    }
+
     fn change(&mut self, f: impl FnOnce(&mut Document, u32)) {
         if self.undo.len() == 10 {
             self.undo.remove(0);
@@ -42,6 +60,11 @@ impl Editor {
             Err(err) => self.status = err.to_string(),
         }
     }
+}
+
+enum Done {
+    Text(Result<String, String>),
+    Scan(Result<Document, String>),
 }
 
 struct DocxEditor {
@@ -66,11 +89,28 @@ impl eframe::App for DocxEditor {
         egui::CentralPanel::default().show(ctx, |ui| {
             // Only visible rows are laid out, so long documents stay light.
             let count = self.parts.len() / 2;
+            let mut action = None;
             egui::ScrollArea::vertical().show_rows(ui, 24.0, count, |ui, rows| {
                 for i in rows {
+                    ui.horizontal(|ui| {
+                        for (label, edit) in [("B", ParaEdit::Bold), ("I", ParaEdit::Italic), ("\u{2795}", ParaEdit::AddAfter), ("\u{2796}", ParaEdit::Delete),
+                            ("A+", ParaEdit::Bigger), ("A-", ParaEdit::Smaller), ("Left", ParaEdit::Align("left")),
+                            ("Center", ParaEdit::Align("center")), ("Right", ParaEdit::Align("right")),
+                            ("U", ParaEdit::Underline), ("Red", ParaEdit::Color("C00000")), ("Black", ParaEdit::Color("000000")),
+                            ("\u{2022}", ParaEdit::Bullet), ("Arial", ParaEdit::Font("Arial")), ("Times", ParaEdit::Font("Times New Roman"))] {
+                            if ui.button(label).clicked() {
+                                action = Some((i * 2 + 1, edit));
+                            }
+                        }
                     ui.add(egui::TextEdit::singleline(&mut self.parts[i * 2 + 1]).desired_width(f32::INFINITY));
+                    });
                 }
             });
+            if let Some((i, edit)) = action {
+                if extra::edit_paragraph(&mut self.parts, i, edit).is_none() {
+                    self.status = "Cannot change this line".into();
+                }
+            }
         });
     }
 }
@@ -150,12 +190,14 @@ impl eframe::App for Editor {
                     let img = docsy::draw(&pdf, index, 1.25, false);
                     self.scale = pdf.pages()[index].render_dimensions().0 / img.size[0] as f32;
                     self.tex = Some(ctx.load_texture("page", img, Default::default()));
+                    self.preview = Some(pdf);
+                    self.thumbs.clear();
                 }
                 Err(e) => self.status = e,
             }
         }
         egui::TopBottomPanel::bottom("tools").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Merge PDFs").clicked() {
                     if let Some(files) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files() {
                         match files.iter().map(Document::load).collect::<Result<Vec<_>, _>>() {
@@ -209,7 +251,7 @@ impl eframe::App for Editor {
             });
         });
         egui::SidePanel::left("side").resizable(false).show(ctx, |ui| {
-            ui.heading("Pages");
+            egui::CollapsingHeader::new("Pages").default_open(true).show(ui, |ui| {
             if ui.button("\u{2b06} Move earlier").clicked() {
                 self.organise(|d, p| extra::move_page(d, p, false));
             }
@@ -222,11 +264,23 @@ impl eframe::App for Editor {
             if ui.button("Number pages").clicked() {
                 self.organise(|d, p| extra::number_pages(d).map(|_| p));
             }
-            if ui.button("OCR this page").clicked() {
-                self.recognised = Some(extra::ocr(&self.doc, self.page).unwrap_or_else(|err| err.to_string()));
+            });
+            egui::CollapsingHeader::new("Text recognition").show(ui, |ui| {
+            let idle = self.job.is_none();
+            if ui.add_enabled(idle, egui::Button::new("Save searchable PDF")).clicked() {
+                let doc = self.doc.clone();
+                self.start(ui.ctx(), move || Done::Scan(extra::searchable(&doc).map_err(|e| e.to_string())));
             }
-            ui.separator();
-            ui.label("Find: use the box below");
+            if ui.add_enabled(idle, egui::Button::new("OCR this page")).clicked() {
+                let (doc, page) = (self.doc.clone(), self.page);
+                self.start(ui.ctx(), move || Done::Text(extra::ocr(&doc, page).map_err(|e| e.to_string())));
+            }
+            if !idle {
+                ui.spinner();
+            }
+            });
+            egui::CollapsingHeader::new("Find and replace").show(ui, |ui| {
+            ui.label("Find: the bottom text box");
             ui.add(egui::TextEdit::singleline(&mut self.replacement).hint_text("Replace with"));
             if ui.button("Replace all").clicked() {
                 let (find, with) = (self.mark.clone(), self.replacement.clone());
@@ -234,10 +288,125 @@ impl eframe::App for Editor {
                 self.change(|d, _| result = extra::replace_all(d, &find, &with));
                 self.status = result.map_or_else(|err| err.to_string(), |n| format!("{n} changed"));
             }
+            });
             ui.separator();
+            egui::CollapsingHeader::new("Convert and file").show(ui, |ui| {
+                if ui.button("Page as picture").clicked() {
+                    if let Some(out) = rfd::FileDialog::new().add_filter("PNG", &["png"]).save_file() {
+                        self.status = docsy::convert::page_to_png(&self.doc, self.page, &out)
+                            .map_or_else(|e| e.to_string(), |_| "Saved".into());
+                    }
+                }
+                if ui.button("Pictures to PDF").clicked() {
+                    if let Some(files) = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_files() {
+                        self.status = docsy::convert::images_to_pdf(&files).map_or_else(|e| e.to_string(), save);
+                    }
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.title).hint_text("Document title"));
+                if ui.button("Set title").clicked() {
+                    let title = self.title.clone();
+                    let mut result = Ok(());
+                    self.change(|d, _| result = docsy::convert::set_title(d, &title));
+                    self.status = result.map_or_else(|e| e.to_string(), |_| "Title set. Save to keep it".into());
+                }
+                if ui.button("Save smaller copy").clicked() {
+                    if let Some(out) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).save_file() {
+                        let mut copy = self.doc.clone();
+                        copy.prune_objects();
+                        copy.compress();
+                        let result = std::fs::File::create(out).map_err(|e| e.to_string())
+                            .and_then(|mut f| copy.save_modern(&mut f).map_err(|e| e.to_string()));
+                        self.status = result.map_or_else(|e| e, |_| "Saved".into());
+                    }
+                }
+            });
+            egui::CollapsingHeader::new("Annotations and pictures").show(ui, |ui| {
+                let list = docsy::tools::annotations(&self.doc, self.page);
+                if list.is_empty() {
+                    ui.small("No annotations on this page");
+                }
+                let mut remove = None;
+                for (i, label) in list.iter().enumerate() {
+                    if ui.button(format!("\u{1f5d1} {label}")).clicked() {
+                        remove = Some(i);
+                    }
+                }
+                if let Some(i) = remove {
+                    self.change(|d, p| {
+                        let _ = docsy::tools::delete_annotation(d, p, i);
+                    });
+                }
+                if ui.button("Extract all pictures").clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.status = docsy::convert::extract_images(&self.doc, &folder)
+                            .map_or_else(|e| e.to_string(), |n| format!("{n} pictures saved"));
+                    }
+                }
+            });
+            egui::CollapsingHeader::new("Page range and order").show(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.range).hint_text("1-3,5"));
+                let count = self.doc.get_pages().len() as u32;
+                let list = docsy::pages::parse_range(&self.range, count);
+                let (mut save_range, mut delete, mut turn) = (false, false, false);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(list.is_ok(), |ui| {
+                        save_range = ui.button("Save these").clicked();
+                        delete = ui.button("Delete").clicked();
+                        turn = ui.button("Rotate").clicked();
+                    });
+                });
+                if let Ok(list) = list {
+                    if save_range {
+                        let mut part = self.doc.clone();
+                        self.status = docsy::pages::keep(&mut part, &list).map_or_else(|e| e.to_string(), |_| save(part));
+                    }
+                    if delete || turn {
+                        let mut result = Ok(());
+                        self.change(|d, _| {
+                            result = if delete { docsy::pages::delete(d, &list) } else { docsy::pages::rotate(d, &list) };
+                        });
+                        self.status = result.map_or_else(|e| e.to_string(), |_| String::new());
+                    }
+                }
+                ui.small("Drag a page onto another to move it");
+                let mut moved = None;
+                egui::ScrollArea::vertical().id_salt("order").max_height(420.0).show_rows(ui, 100.0, count as usize, |ui, rows| {
+                    for row in rows {
+                        let number = row as u32 + 1;
+                        let item = ui.dnd_drag_source(egui::Id::new(("page", number)), number, |ui| {
+                            if let Some(pdf) = self.preview.as_ref().filter(|p| row < p.pages().len()) {
+                                let tex = self.thumbs.entry(number).or_insert_with(|| {
+                                    let (w, h) = pdf.pages()[row].render_dimensions();
+                                    let img = docsy::draw(pdf, row, (70.0 / w).min(90.0 / h), false);
+                                    ui.ctx().load_texture(format!("t{number}"), img, Default::default())
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.image((tex.id(), tex.size_vec2()));
+                                    ui.label(format!("\u{2630} Page {number}"));
+                                });
+                            }
+                        });
+                        if let Some(from) = item.response.dnd_release_payload::<u32>() {
+                            moved = Some((*from, number));
+                        }
+                    }
+                });
+                if let Some((from, to)) = moved {
+                    let mut result = Ok(());
+                    self.change(|d, _| result = docsy::pages::reorder(d, from, to));
+                    self.status = result.map_or_else(|e| e.to_string(), |_| String::new());
+                }
+            });
+            if ui.button("\u{1f5a8} Print").clicked() {
+                let folder = std::env::temp_dir().join("docsy-print");
+                match docsy::pages::print_page(&self.doc, &folder) {
+                    Ok(file) => ui.ctx().open_url(egui::OpenUrl::new_tab(docsy::pages::file_url(&file))),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
             ui.heading("Tools");
             for (tool, label) in [(Tool::View, "View"), (Tool::Highlight, "Highlight"),
-                (Tool::Draw, "Draw / Sign"), (Tool::Redact, "Redact"), (Tool::Text, "Edit text / images"), (Tool::Form, "Fill form"), (Tool::Write, "Add text / বাংলা")] {
+                (Tool::Draw, "Draw / Sign"), (Tool::Redact, "Redact"), (Tool::Text, "Edit text / images"), (Tool::Form, "Fill form"), (Tool::Write, "Add text / বাংলা"), (Tool::Cover, "Erase & rewrite"), (Tool::Line, "Edit a text line")] {
                 ui.selectable_value(&mut self.tool, tool, label);
             }
             if self.tool == Tool::Redact {
@@ -345,6 +514,35 @@ impl eframe::App for Editor {
                 self.recognised = None;
             }
         }
+        if let Some(done) = self.job.as_ref().and_then(|j| j.try_recv().ok()) {
+            self.job = None;
+            match done {
+                Done::Text(Ok(text)) => self.recognised = Some(text),
+                Done::Scan(Ok(doc)) => self.status = save(doc),
+                Done::Text(Err(e)) | Done::Scan(Err(e)) => self.status = e,
+            }
+        }
+        let mut apply = false;
+        let mut open = true;
+        if let Some((text, _)) = &mut self.line {
+            egui::Window::new("Edit line").open(&mut open).show(ctx, |ui| {
+                ui.add(egui::TextEdit::singleline(text).desired_width(420.0));
+                ui.small("This box may not draw Bangla correctly. The page preview does.");
+                ui.checkbox(&mut self.remove_old, "Remove the old text from the file (page becomes a picture)");
+                apply = ui.button("Apply").clicked();
+            });
+        }
+        if apply {
+            if let Some((text, areas)) = self.line.take() {
+                let remove = self.remove_old;
+                let mut result = Ok(());
+                self.change(|d, p| result = extra::replace_line(d, p, &areas, &text, remove));
+                self.status = result.map_or_else(|e| e.to_string(), |_| String::new());
+                ctx.request_repaint();
+            }
+        } else if !open {
+            self.line = None;
+        }
         let mut finished = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::both().drag_to_scroll(self.tool == Tool::View).show(ui, |ui| {
@@ -371,13 +569,24 @@ impl eframe::App for Editor {
         if finished {
             let scale = self.scale;
             let points: Vec<(f32, f32)> = std::mem::take(&mut self.stroke).iter().map(|p| (p.x * scale, p.y * scale)).collect();
-            if points.len() > 1 {
+            if self.tool == Tool::Line && points.len() > 1 {
+                if let Some(pdf) = &self.preview {
+                    let letters = docsy::glyphs::letters(pdf, (self.page - 1) as usize);
+                    let (text, areas) = docsy::glyphs::select(&letters, points[0], points[points.len() - 1]);
+                    if areas.is_empty() {
+                        self.status = "No text there".into();
+                    } else {
+                        self.line = Some((text, areas));
+                    }
+                }
+            } else if points.len() > 1 {
                 let tool = self.tool;
                 let mark = self.mark.clone();
                 let mut result = Ok(());
                 self.change(|d, page| {
                     result = match tool {
                         Tool::Write => extra::write_text(d, page, points[0], points[points.len() - 1], &mark),
+                        Tool::Cover => extra::cover_and_write(d, page, points[0], points[points.len() - 1], &mark),
                         Tool::Redact => markup::redact(d, page, points[0], points[points.len() - 1]),
                         _ => markup::mark(d, page, tool, &points),
                     }
@@ -412,7 +621,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let password = std::env::var("DOCSY_PASSWORD").unwrap_or_default();
     let doc = docsy::lock::load(path.as_ref(), &password)?;
-    let app = Editor { doc, undo: Vec::new(), page: 1, tex: None, status: String::new(), mark: "CONFIDENTIAL".into(), tool: Tool::View, stroke: Vec::new(), scale: 1.0, items: Vec::new(), fields: Vec::new(), replacement: String::new(), recognised: None, secret: password };
+    let app = Editor { doc, undo: Vec::new(), page: 1, tex: None, status: String::new(), mark: "CONFIDENTIAL".into(), tool: Tool::View, stroke: Vec::new(), scale: 1.0, items: Vec::new(), fields: Vec::new(), replacement: String::new(), recognised: None, job: None, title: String::new(), range: String::new(), line: None, remove_old: false, preview: None, thumbs: Default::default(), secret: password };
     eframe::run_native("Docsy Editor", Default::default(), Box::new(|cc| {
         docsy::theme(&cc.egui_ctx);
         Ok(Box::new(app))

@@ -3,6 +3,7 @@ use lopdf::Document;
 
 const USAGE: &str = "docsy-cli merge OUT.pdf IN.pdf...
 docsy-cli split IN.pdf PAGE OUT.pdf
+docsy-cli pages IN.pdf 1-3,5 OUT.pdf
 docsy-cli watermark IN.pdf TEXT OUT.pdf
 docsy-cli text IN.pdf
 docsy-cli search IN.pdf QUERY
@@ -10,6 +11,9 @@ docsy-cli export IN.pdf OUT.md|OUT.docx
 docsy-cli note IN.pdf PAGE TEXT OUT.pdf
 docsy-cli fill IN.pdf FIELD VALUE OUT.pdf
 docsy-cli mcp
+docsy-cli ocr IN.pdf OUT.pdf
+docsy-cli img2pdf OUT.pdf PICTURE...
+docsy-cli png IN.pdf PAGE OUT.png
 docsy-cli lock IN.pdf PASSWORD OUT.pdf
 docsy-cli unlock IN.pdf PASSWORD OUT.pdf";
 
@@ -58,6 +62,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ["unlock", input, password, out] => {
             docsy::lock::load(input.as_ref(), password)?.save(out)?;
+        }
+        ["ocr", input, out] => {
+            docsy::extra::searchable(&Document::load(input)?)?.save(out)?;
+        }
+        ["img2pdf", out, ref files @ ..] => {
+            let files: Vec<_> = files.iter().map(std::path::PathBuf::from).collect();
+            docsy::convert::images_to_pdf(&files)?.save(out)?;
+        }
+        ["png", input, page, out] => docsy::convert::page_to_png(&Document::load(input)?, page.parse()?, out.as_ref())?,
+        ["pages", input, range, out] => {
+            let mut doc = Document::load(input)?;
+            let list = docsy::pages::parse_range(range, doc.get_pages().len() as u32)?;
+            docsy::pages::keep(&mut doc, &list)?;
+            doc.save(out)?;
         }
         ["mcp"] => docsy::mcp::serve()?,
         _ => return Err(USAGE.into()),

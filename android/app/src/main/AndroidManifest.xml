@@ -13,6 +13,7 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
             </intent-filter>
         </activity>
+        <activity android:name=".MarkupActivity" android:process=":editor" />
         <activity android:name=".EditorActivity" android:process=":editor" />
     </application>
 </manifest>

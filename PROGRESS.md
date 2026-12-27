@@ -24,3 +24,18 @@ Mandatory in every build: Welcome, About, Support button, AUS links, Feedback, A
 Done: DOCX tables and pictures, PDF image move/resize/replace, Android watermark (not compiled), icons.
 Also done: page move/blank/number, find and replace, added Bangla text on PDF, OCR via installed Tesseract, DOCX run-level text editing.
 Next: editing existing Bangla PDF text, Android highlight/signature/text edit, tests for welcome/cache.
+
+Batch done: Android markup screen (not compiled), PC erase and rewrite, DOCX add/delete/bold/italic, Windows Open with, welcome/cache tests.
+Next: Android OCR and existing text edit, DOCX font/size/alignment, searchable OCR PDF, installer, UI redesign.
+Batch done: DOCX font/size/alignment, searchable OCR PDF, Windows installer (CI, untested), UI polish, Android erase and rewrite.
+Next: Android OCR, DOCX colour/underline/lists, OCR in background, image to PDF, PDF to image.
+Batch done: DOCX colour/underline/typed bullet, pictures<->PDF, background OCR, title, smaller copy, recent files, viewer search.
+Next: Android OCR, DOCX save over tables/images insert, highlight search hits, annotations list, keyboard zoom, UI redesign.
+Batch done: approximate search highlight, zoom shortcuts and fit width, annotation list/delete, picture extraction, light/dark window.
+Next: exact highlight positions, text selection/copy, print, page drag reorder, split by range, Android OCR.
+Batch done: page range save/delete/rotate, drag reorder, print through browser, page text copy, Android tall page fit.
+Next: exact glyph positions (on-page selection and highlight), thumbnails in editor, UI redesign, Android OCR, installer check.
+Batch done: on-page text selection/copy and exact search highlight from renderer glyphs, editor page thumbnails.
+Next: real glyph widths, UI redesign, Android OCR, editing existing Bangla text, installer check.
+Batch done: PC edit a text line (any script, optional true removal), Android OCR (not compiled).
+Open: UI redesign, build check of Android and installer.

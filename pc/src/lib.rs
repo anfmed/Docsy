@@ -1,11 +1,14 @@
 pub mod about;
 pub mod brand;
+pub mod convert;
 pub mod docx;
 pub mod extra;
+pub mod glyphs;
 pub mod lock;
 pub mod markup;
 pub mod mcp;
 pub mod ops;
+pub mod pages;
 pub mod shape;
 pub mod textedit;
 pub mod tools;
@@ -19,14 +22,25 @@ use std::{io::Read, path::Path};
 
 /// Shared look: soft dark surfaces, one accent, roomy controls.
 pub fn theme(ctx: &egui::Context) {
+    // Ctrl +/- zooms the page, not the whole window.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    themed(ctx, true);
+}
+
+pub fn themed(ctx: &egui::Context, dark: bool) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(10.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
     let v = &mut style.visuals;
-    *v = egui::Visuals::dark();
-    v.panel_fill = Color32::from_rgb(24, 26, 32);
+    *v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = if dark { Color32::from_rgb(24, 26, 32) } else { Color32::from_rgb(246, 247, 250) };
     v.selection.bg_fill = Color32::from_rgb(79, 110, 247);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(58, 66, 92);
+    v.widgets.hovered.weak_bg_fill = if dark { Color32::from_rgb(58, 66, 92) } else { Color32::from_rgb(220, 226, 250) };
+    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
+    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.5));
+    style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(21.0));
+    v.window_rounding = 14.0.into();
+    v.extreme_bg_color = if dark { Color32::from_rgb(16, 18, 23) } else { Color32::WHITE };
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
         w.rounding = 8.0.into();
     }

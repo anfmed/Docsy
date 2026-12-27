@@ -120,3 +120,34 @@ pub fn text_fields(doc: &Document) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+fn annotation_list(doc: &Document, page: u32) -> Vec<Object> {
+    doc.get_pages().get(&page)
+        .and_then(|&id| doc.get_dictionary(id).ok()?.get(b"Annots").ok())
+        .and_then(|o| doc.dereference(o).ok())
+        .and_then(|x| x.1.as_array().ok().cloned())
+        .unwrap_or_default()
+}
+
+/// Kind and text of each annotation on a page, in order.
+pub fn annotations(doc: &Document, page: u32) -> Vec<String> {
+    annotation_list(doc, page).iter().map(|o| {
+        let d = doc.dereference(o).ok().and_then(|x| x.1.as_dict().ok());
+        let get = |k: &[u8]| d.and_then(|d| d.get(k).ok());
+        let kind = get(b"Subtype").and_then(|o| o.as_name().ok()).map(String::from_utf8_lossy).unwrap_or_default();
+        let text = get(b"Contents").and_then(|o| o.as_str().ok()).map(String::from_utf8_lossy).unwrap_or_default();
+        format!("{kind} {}", text.chars().filter(|c| !c.is_control()).take(40).collect::<String>())
+    }).collect()
+}
+
+pub fn delete_annotation(doc: &mut Document, page: u32, index: usize) -> Res<()> {
+    let mut list = annotation_list(doc, page);
+    if index >= list.len() {
+        return Err("no such annotation".into());
+    }
+    list.remove(index);
+    let id = *doc.get_pages().get(&page).ok_or("no such page")?;
+    doc.get_object_mut(id)?.as_dict_mut()?.set("Annots", list);
+    doc.prune_objects();
+    Ok(())
+}

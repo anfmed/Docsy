@@ -11,6 +11,8 @@ pub enum Tool {
     Text,
     Form,
     Write,
+    Cover,
+    Line,
 }
 
 fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
@@ -86,6 +88,11 @@ pub fn mark(doc: &mut Document, page: u32, tool: Tool, points: &[(f32, f32)]) ->
 /// Replace the page with a picture of itself with the box blacked out,
 /// so the hidden text and images are no longer in the file.
 pub fn redact(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32)) -> Res<()> {
+    erase(doc, page, from, to, [0, 0, 0])
+}
+
+/// Like `redact`, filling the box with any colour.
+pub fn erase(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32), fill: [u8; 3]) -> Res<()> {
     let id = *doc.get_pages().get(&page).ok_or("no such page")?;
     let mut bytes = Vec::new();
     doc.clone().save_to(&mut bytes)?;
@@ -100,7 +107,7 @@ pub fn redact(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32)) -
     let mut rgb = Vec::with_capacity(iw * ih * 3);
     for (i, c) in image.pixels.iter().enumerate() {
         let hidden = xs.contains(&((i % iw) as f32)) && ys.contains(&((i / iw) as f32));
-        rgb.extend(if hidden { [0, 0, 0] } else { [c.r(), c.g(), c.b()] });
+        rgb.extend(if hidden { fill } else { [c.r(), c.g(), c.b()] });
     }
     let mut picture = Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Image",
         "Width" => iw as i64, "Height" => ih as i64, "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8 }, rgb);

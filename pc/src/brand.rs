@@ -43,6 +43,9 @@ pub fn parse(body: &str) -> Option<(u64, Links)> {
 }
 
 fn dir() -> PathBuf {
+    if let Some(home) = std::env::var_os("DOCSY_HOME") {
+        return home.into();
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
@@ -120,4 +123,35 @@ pub fn send_feedback(message: &str, category: &str, contact: &str) -> Result<(),
         Err(ureq::Error::Status(429, _)) => Err("Too many messages. Wait a minute".into()),
         _ => Err("Could not send. Try again".into()),
     }
+}
+
+/// Windows: list Docsy under "Open with" for PDF and DOCX (current user only).
+pub fn register_file_types() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    let reg = |args: &[&str]| -> std::io::Result<()> {
+        let ok = std::process::Command::new("reg").arg("add").args(args).arg("/f").status()?.success();
+        ok.then_some(()).ok_or_else(|| std::io::Error::other("registry update failed"))
+    };
+    for ext in ["pdf", "docx"] {
+        let class = format!("HKCU\\Software\\Classes\\Docsy.{ext}");
+        reg(&[&format!("{class}\\shell\\open\\command"), "/ve", "/d", &command])?;
+        reg(&[&format!("HKCU\\Software\\Classes\\.{ext}\\OpenWithProgids"), "/v", &format!("Docsy.{ext}")])?;
+    }
+    Ok(())
+}
+
+/// Recently opened files, newest first. Missing files are left out.
+pub fn recent() -> Vec<PathBuf> {
+    let list = std::fs::read_to_string(dir().join("recent")).unwrap_or_default();
+    list.lines().map(PathBuf::from).filter(|p| p.exists()).collect()
+}
+
+pub fn remember(path: &std::path::Path) {
+    let mut list = recent();
+    list.retain(|p| p != path);
+    list.insert(0, path.into());
+    list.truncate(8);
+    let text: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
+    save("recent", &text.join("\n"));
 }

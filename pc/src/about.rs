@@ -45,6 +45,10 @@ impl Panels {
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.menu_button("Menu", |ui| {
+                if cfg!(windows) && ui.button("Add to \"Open with\"").clicked() {
+                    let _ = brand::register_file_types();
+                    ui.close_menu();
+                }
                 if ui.button("Feedback").clicked() {
                     self.feedback = true;
                     ui.close_menu();

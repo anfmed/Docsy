@@ -18,4 +18,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation("com.tom-roush:pdfbox-android:2.0.27.0") }
+dependencies {
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
+}

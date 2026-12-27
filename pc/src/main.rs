@@ -10,6 +10,14 @@ struct Viewer {
     text: String,
     panels: docsy::about::Panels,
     password: String,
+    query: String,
+    found: String,
+    letters: Vec<docsy::glyphs::Letter>,
+    picked_from: Option<egui::Pos2>,
+    selected: Vec<[f32; 4]>,
+    marks: Vec<[f32; 4]>,
+    light: bool,
+    page_text: Option<String>,
     locked: Option<PathBuf>,
     doc: Vec<docsy::docx::Para>,
     shaper: Option<docsy::shape::Shaper>,
@@ -27,7 +35,7 @@ impl Viewer {
     }
 
     fn open_with(&mut self, path: PathBuf, password: String) {
-        *self = Viewer { zoom: 1.25, dark: self.dark, panels: std::mem::take(&mut self.panels), password, ..Default::default() };
+        *self = Viewer { zoom: 1.25, dark: self.dark, panels: std::mem::take(&mut self.panels), light: self.light, password, ..Default::default() };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         let result = match ext.as_str() {
             "docx" => docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d),
@@ -38,7 +46,10 @@ impl Viewer {
             _ => Err("Only PDF and DOCX are supported".into()),
         };
         match result {
-            Ok(()) => self.path = Some(path),
+            Ok(()) => {
+                docsy::brand::remember(&path);
+                self.path = Some(path);
+            }
             Err(e) => {
                 self.text = e;
                 self.locked = (ext == "pdf").then_some(path);
@@ -100,6 +111,40 @@ impl eframe::App for Viewer {
                         self.edit(ctx);
                     }
                 }
+                if self.pdf.is_some() {
+                    let field = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search").desired_width(130.0));
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.query.is_empty() {
+                        let loaded = self.path.as_ref().and_then(|p| docsy::lock::load(p, &self.password).ok());
+                        let hits = loaded.as_ref().map(|d| docsy::tools::search(d, &self.query)).unwrap_or_default();
+                        self.tex = None;
+                        // The next match after this page, wrapping around.
+                        match hits.iter().find(|&&p| p as usize > self.page + 1).or(hits.first()) {
+                            Some(&p) => {
+                                page = p as usize - 1;
+                                self.found = format!("{} pages match", hits.len());
+                            }
+                            None => self.found = "Not found".into(),
+                        }
+                    }
+                    ui.label(&self.found);
+                    if ui.button("Text").on_hover_text("Select and copy this page's text").clicked() {
+                        self.page_text = Some(match self.path.as_ref().map(|p| docsy::lock::load(p, &self.password)) {
+                            Some(Ok(d)) => docsy::tools::page_text(&d, self.page as u32 + 1),
+                            _ => "Cannot read the text".into(),
+                        });
+                    }
+                    ui.separator();
+                    if ui.button("Fit width").clicked() {
+                        if let Some(pdf) = &self.pdf {
+                            let side = if count > 1 { 190.0 } else { 40.0 };
+                            zoom = (ctx.screen_rect().width() - side) / pdf.pages()[self.page].render_dimensions().0;
+                        }
+                    }
+                }
+                if ui.button("\u{25d1}").on_hover_text("Light or dark window").clicked() {
+                    self.light = !self.light;
+                    docsy::themed(ctx, !self.light);
+                }
                 self.panels.bar(ui);
             });
         });
@@ -129,6 +174,36 @@ impl eframe::App for Viewer {
             });
         }
         self.panels.show(ctx);
+        if let Some(text) = &self.page_text {
+            let mut open = true;
+            egui::Window::new("Page text").open(&mut open).default_width(460.0).show(ctx, |ui| {
+                if ui.button("Copy all").clicked() {
+                    ui.output_mut(|o| o.copied_text = text.clone());
+                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(text).selectable(true));
+                });
+            });
+            if !open {
+                self.page_text = None;
+            }
+        }
+        ctx.input(|i| {
+            zoom *= i.zoom_delta();
+            if i.modifiers.command && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)) {
+                zoom *= 1.2;
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::Minus) {
+                zoom /= 1.2;
+            }
+            if i.key_pressed(egui::Key::Home) {
+                page = 0;
+            }
+            if i.key_pressed(egui::Key::End) {
+                page = count;
+            }
+        });
+        zoom = zoom.clamp(0.2, 6.0);
         page = page.min(count.saturating_sub(1));
         if (page, zoom, dark) != (self.page, self.zoom, self.dark) {
             (self.page, self.zoom, self.dark, self.tex) = (page, zoom, dark, None);
@@ -137,6 +212,9 @@ impl eframe::App for Viewer {
         if let (None, Some(pdf)) = (&self.tex, &self.pdf) {
             if !pdf.pages().is_empty() {
                 let img = docsy::draw(pdf, self.page, self.zoom, self.dark);
+                self.letters = docsy::glyphs::letters(pdf, self.page);
+                self.marks = docsy::glyphs::search(&self.letters, &self.query);
+                self.selected.clear();
                 self.tex = Some(ctx.load_texture("page", img, Default::default()));
             }
         }
@@ -148,10 +226,39 @@ impl eframe::App for Viewer {
                 self.blocks.push(ctx.load_texture(format!("para{i}"), img, Default::default()));
             }
         }
+        let mut picked = None;
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::both().show(ui, |ui| match &self.tex {
+            egui::ScrollArea::both().drag_to_scroll(false).show(ui, |ui| match &self.tex {
                 Some(t) => {
-                    ui.image((t.id(), t.size_vec2()));
+                    let image = egui::Image::new((t.id(), t.size_vec2())).sense(egui::Sense::drag());
+                    let r = ui.add(image).on_hover_cursor(egui::CursorIcon::Text);
+                    let shown = r.rect;
+                    if let Some(pdf) = &self.pdf {
+                        let k = shown.width() / pdf.pages()[self.page].render_dimensions().0;
+                        if r.drag_started() {
+                            self.picked_from = ui.input(|i| i.pointer.press_origin());
+                        }
+                        if let (Some(start), Some(now)) = (self.picked_from, r.interact_pointer_pos()) {
+                            let point = |p: egui::Pos2| ((p.x - shown.min.x) / k, (p.y - shown.min.y) / k);
+                            let (text, areas) = docsy::glyphs::select(&self.letters, point(start), point(now));
+                            self.selected = areas;
+                            if r.drag_stopped() {
+                                self.picked_from = None;
+                                if !text.is_empty() {
+                                    self.found = "Copied".into();
+                                    ui.output_mut(|o| o.copied_text = text);
+                                }
+                            }
+                        }
+                        let yellow = egui::Color32::from_rgba_unmultiplied(255, 200, 0, 80);
+                        let blue = egui::Color32::from_rgba_unmultiplied(79, 110, 247, 70);
+                        for (list, color) in [(&self.marks, yellow), (&self.selected, blue)] {
+                            for b in list {
+                                let area = egui::Rect::from_min_max(shown.min + egui::vec2(b[0], b[1]) * k, shown.min + egui::vec2(b[2], b[3]) * k);
+                                ui.painter().rect_filled(area, 1.0, color);
+                            }
+                        }
+                    }
                 }
                 None if !self.doc.is_empty() => {
                     // Day mode draws dark text on a white sheet.
@@ -163,7 +270,24 @@ impl eframe::App for Viewer {
                     });
                 }
                 None if self.text.is_empty() => {
-                    ui.label("Drop a PDF or DOCX here");
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height().min(600.0) * 0.3);
+                        ui.heading("Docsy");
+                        ui.label("Drop a PDF or DOCX here, or");
+                        ui.add_space(8.0);
+                        let open = egui::Button::new(egui::RichText::new("Open a file").size(18.0).color(egui::Color32::WHITE))
+                            .fill(ui.visuals().selection.bg_fill).min_size(egui::vec2(180.0, 44.0));
+                        if ui.add(open).clicked() {
+                            picked = rfd::FileDialog::new().add_filter("Documents", &["pdf", "docx"]).pick_file();
+                        }
+                        ui.add_space(12.0);
+                        for path in docsy::brand::recent() {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                            if ui.link(name).clicked() {
+                                picked = Some(path);
+                            }
+                        }
+                    });
                 }
                 None => {
                     ui.label(&self.text);
@@ -177,6 +301,10 @@ impl eframe::App for Viewer {
                 }
             });
         });
+        if let Some(p) = picked {
+            self.open(p);
+            ctx.request_repaint();
+        }
     }
 }
 

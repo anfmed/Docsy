@@ -57,10 +57,14 @@ pub fn number_pages(doc: &mut Document) -> Res<()> {
 /// Place text in any script (Bangla too) in a box given in displayed page points.
 /// It is drawn as a picture, so it cannot be selected later.
 pub fn write_text(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32), text: &str) -> Res<()> {
+    write_sized(doc, page, from, to, text, 13.0)
+}
+
+fn write_sized(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32), text: &str, size: f32) -> Res<()> {
     let id = *doc.get_pages().get(&page).ok_or("no such page")?;
     let (u, v, width) = (from.0.min(to.0), from.1.min(to.1), (from.0 - to.0).abs().max(40.0));
     let para = docx::Para { runs: vec![docx::Run { text: text.into(), ..Default::default() }], ..Default::default() };
-    let image = Shaper::default().render(&para, (width * 3.0) as usize, 3.0 * 0.8, [0, 0, 0]);
+    let image = Shaper::default().render(&para, (width * 3.0) as usize, 3.0 * size / 16.0, [0, 0, 0]);
     let [w, h] = image.size;
     let alpha: Vec<u8> = image.pixels.iter().map(|p| p.a()).collect();
     let spec = |space: &str| dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w as i64,
@@ -80,6 +84,34 @@ pub fn write_text(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32
     let name = format!("DocsyT{}", picture.0);
     let content = format!("q {} {} {} {} {} {} cm /{name} Do Q", x.0 - o.0, x.1 - o.1, y.0 - o.0, y.1 - o.1, o.0, o.1);
     markup::append(doc, id, &content, "XObject", &name, picture.into())
+}
+
+/// Every page as a picture with invisible, searchable text (needs Tesseract).
+/// The result replaces the original page content, forms and links.
+pub fn searchable(doc: &Document) -> Res<Document> {
+    let mut bytes = Vec::new();
+    doc.clone().save_to(&mut bytes)?;
+    let pdf = crate::open_pdf(bytes, "")?;
+    let base = std::env::temp_dir().join(format!("docsy-scan-{}", std::process::id()));
+    let (png, out) = (base.with_extension("png"), base.with_extension("pdf"));
+    let mut pages = Vec::new();
+    for index in 0..pdf.pages().len() {
+        let image = crate::draw(&pdf, index, 2.0, false);
+        let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+        image::save_buffer(&png, &rgba, image.size[0] as u32, image.size[1] as u32, image::ColorType::Rgba8)?;
+        let run = |lang: &str| std::process::Command::new("tesseract")
+            .arg(&png).arg(&base).args(["--dpi", "144", "-l", lang, "pdf"]).status();
+        let mut status = run("ben+eng").map_err(|_| "Install Tesseract OCR and add it to PATH")?;
+        if !status.success() {
+            status = run("eng")?;
+        }
+        if !status.success() {
+            return Err("Text recognition failed".into());
+        }
+        pages.push(Document::load(&out)?);
+    }
+    let _ = (std::fs::remove_file(png), std::fs::remove_file(out));
+    Ok(ops::merge(pages))
 }
 
 /// Text recognition with the Tesseract program, if it is installed.
@@ -169,4 +201,193 @@ pub fn replace_all(doc: &mut Document, find: &str, with: &str) -> Res<usize> {
         }
     }
     Ok(count)
+}
+
+/// White out a box and write new text there. The old text stays inside the file.
+pub fn cover_and_write(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32), text: &str) -> Res<()> {
+    cover(doc, page, from, to)?;
+    write_text(doc, page, from, to, text)
+}
+
+fn cover(doc: &mut Document, page: u32, from: (f32, f32), to: (f32, f32)) -> Res<()> {
+    let id = *doc.get_pages().get(&page).ok_or("no such page")?;
+    let (area, rotate) = markup::frame(doc, id);
+    let a = markup::to_pdf(area, rotate, from.0, from.1);
+    let b = markup::to_pdf(area, rotate, to.0, to.1);
+    let white = format!("1 g {} {} {} {} re f", a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs());
+    markup::append(doc, id, &white, "ExtGState", "DocsyN", dictionary! { "Type" => "ExtGState" }.into())?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub enum ParaEdit {
+    AddAfter,
+    Delete,
+    Bold,
+    Italic,
+    Bigger,
+    Smaller,
+    Font(&'static str),
+    Align(&'static str),
+    Underline,
+    Color(&'static str),
+    Bullet,
+}
+
+fn remove_tag(xml: &mut String, from: usize, to: usize, start: &str) {
+    if let Some(p) = xml[from..to].find(start) {
+        if let Some(end) = xml[from + p..to].find('>') {
+            xml.replace_range(from + p..from + p + end + 1, "");
+        }
+    }
+}
+
+fn last_tag(xml: &str, name: &str) -> Option<usize> {
+    xml.rfind(&format!("<{name}>")).max(xml.rfind(&format!("<{name} ")))
+}
+
+/// Change the paragraph or run that holds the given text (index into `split_texts`).
+pub fn edit_paragraph(parts: &mut Vec<String>, index: usize, edit: ParaEdit) -> Option<()> {
+    let join = |p: &[String]| -> String {
+        p.iter().enumerate().map(|(i, s)| if i % 2 == 1 { escape(s) } else { s.clone() }).collect()
+    };
+    let at = join(parts.get(..index)?).len();
+    let mut xml = join(parts);
+    let start = last_tag(&xml[..at], "w:p")?;
+    let end = at + xml[at..].find("</w:p>")? + 6;
+    match edit {
+        ParaEdit::AddAfter => xml.insert_str(end, "<w:p><w:r><w:t xml:space=\"preserve\">New text</w:t></w:r></w:p>"),
+        ParaEdit::Delete => {
+            let before = &xml[..start];
+            let in_table = before.matches("<w:tc>").count() > before.matches("</w:tc>").count();
+            // A table cell or section break needs its paragraph, so only empty the text.
+            if in_table || xml[start..end].contains("<w:sectPr") {
+                parts[index].clear();
+                return Some(());
+            }
+            xml.replace_range(start..end, "");
+        }
+        ParaEdit::Align(side) => {
+            let value = format!("<w:jc w:val=\"{side}\"/>");
+            let body = start + xml[start..].find('>')? + 1;
+            match xml[body..at].find("<w:pPr>") {
+                Some(p) => {
+                    let inner = body + p + 7;
+                    let close = inner + xml[inner..].find("</w:pPr>")?;
+                    remove_tag(&mut xml, inner, close, "<w:jc ");
+                    let close = inner + xml[inner..].find("</w:pPr>")?;
+                    let spot = ["<w:rPr", "<w:sectPr"].iter().filter_map(|t| xml[inner..close].find(t)).min().map_or(close, |s| inner + s);
+                    xml.insert_str(spot, &value);
+                }
+                None => xml.insert_str(body, &format!("<w:pPr>{value}</w:pPr>")),
+            }
+        }
+        ParaEdit::Bigger | ParaEdit::Smaller | ParaEdit::Font(_) => {
+            let run = last_tag(&xml[..at], "w:r")?;
+            let body = run + xml[run..].find('>')? + 1;
+            if !xml[body..at].contains("<w:rPr>") {
+                xml.insert_str(body, "<w:rPr></w:rPr>");
+            }
+            let inner = body + xml[body..].find("<w:rPr>")? + 7;
+            let close = inner + xml[inner..].find("</w:rPr>")?;
+            if let ParaEdit::Font(name) = edit {
+                remove_tag(&mut xml, inner, close, "<w:rFonts ");
+                let spot = match xml[inner..].strip_prefix("<w:rStyle ") {
+                    Some(rest) => inner + 11 + rest.find('>')?,
+                    None => inner,
+                };
+                xml.insert_str(spot, &format!("<w:rFonts w:ascii=\"{name}\" w:hAnsi=\"{name}\" w:cs=\"{name}\"/>"));
+            } else {
+                // Sizes are in half points.
+                let old: u32 = xml[inner..close].split("<w:sz w:val=\"").nth(1)
+                    .and_then(|s| s.split('"').next()?.parse().ok()).unwrap_or(22);
+                let new = if matches!(edit, ParaEdit::Bigger) { (old + 4).min(192) } else { old.saturating_sub(4).max(12) };
+                remove_tag(&mut xml, inner, close, "<w:sz ");
+                let close = inner + xml[inner..].find("</w:rPr>")?;
+                remove_tag(&mut xml, inner, close, "<w:szCs ");
+                let close = inner + xml[inner..].find("</w:rPr>")?;
+                let later = ["<w:highlight ", "<w:u ", "<w:shd ", "<w:vertAlign ", "<w:lang "];
+                let spot = later.iter().filter_map(|t| xml[inner..close].find(t)).min().map_or(close, |s| inner + s);
+                xml.insert_str(spot, &format!("<w:sz w:val=\"{new}\"/><w:szCs w:val=\"{new}\"/>"));
+            }
+        }
+        ParaEdit::Bullet => {
+            // A typed bullet, so it works without a numbering definition.
+            let text = parts.get_mut(index)?;
+            match text.strip_prefix("\u{2022} ") {
+                Some(rest) => *text = rest.to_string(),
+                None => text.insert_str(0, "\u{2022} "),
+            }
+            return Some(());
+        }
+        ParaEdit::Underline | ParaEdit::Color(_) => {
+            let run = last_tag(&xml[..at], "w:r")?;
+            let body = run + xml[run..].find('>')? + 1;
+            if !xml[body..at].contains("<w:rPr>") {
+                xml.insert_str(body, "<w:rPr></w:rPr>");
+            }
+            let inner = body + xml[body..].find("<w:rPr>")? + 7;
+            let close = inner + xml[inner..].find("</w:rPr>")?;
+            let mut later = vec!["<w:shd ", "<w:vertAlign ", "<w:lang "];
+            let (name, value) = if let ParaEdit::Color(hex) = edit {
+                later.extend(["<w:sz ", "<w:szCs ", "<w:highlight ", "<w:u "]);
+                ("<w:color ", Some(format!("<w:color w:val=\"{hex}\"/>")))
+            } else {
+                let on = xml[inner..close].contains("<w:u ");
+                ("<w:u ", (!on).then(|| "<w:u w:val=\"single\"/>".to_string()))
+            };
+            remove_tag(&mut xml, inner, close, name);
+            if let Some(value) = value {
+                let close = inner + xml[inner..].find("</w:rPr>")?;
+                let spot = later.iter().filter_map(|t| xml[inner..close].find(t)).min().map_or(close, |s| inner + s);
+                xml.insert_str(spot, &value);
+            }
+        }
+        ParaEdit::Bold | ParaEdit::Italic => {
+            let tag = if matches!(edit, ParaEdit::Bold) { "<w:b/>" } else { "<w:i/>" };
+            let run = last_tag(&xml[..at], "w:r")?;
+            let body = run + xml[run..].find('>')? + 1;
+            if let Some(found) = xml[body..at].find(tag) {
+                xml.replace_range(body + found..body + found + tag.len(), "");
+            } else if let Some(props) = xml[body..at].find("<w:rPr>") {
+                let mut spot = body + props + 7;
+                // Word expects these elements in a fixed order.
+                for earlier in ["<w:rStyle ", "<w:rFonts ", "<w:b/>", "<w:bCs/>"] {
+                    if earlier == "<w:b/>" && tag == "<w:b/>" {
+                        break;
+                    }
+                    if let Some(p) = xml[spot..at].find(earlier) {
+                        spot += p + xml[spot + p..].find('>')? + 1;
+                    }
+                }
+                xml.insert_str(spot, tag);
+            } else {
+                xml.insert_str(body, &format!("<w:rPr>{tag}</w:rPr>"));
+            }
+        }
+    }
+    *parts = split_texts(&xml);
+    Some(())
+}
+
+/// Put new text where a selected line was. `areas` are its letter boxes.
+/// With `remove`, the old text leaves the file and the page becomes a picture.
+pub fn replace_line(doc: &mut Document, page: u32, areas: &[[f32; 4]], text: &str, remove: bool) -> Res<()> {
+    let first = *areas.first().ok_or("select some text first")?;
+    let b = areas.iter().fold(first, |a, r| [a[0].min(r[0]), a[1].min(r[1]), a[2].max(r[2]), a[3].max(r[3])]);
+    let size = first[3] - first[1];
+    if b[3] - b[1] > size * 1.8 {
+        return Err("select one line at a time".into());
+    }
+    if remove {
+        markup::erase(doc, page, (b[0], b[1]), (b[2], b[3]), [255, 255, 255])?;
+    } else {
+        cover(doc, page, (b[0], b[1]), (b[2], b[3]))?;
+    }
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    // Extra width so that a longer line does not wrap.
+    let right = b[0] + (b[2] - b[0]).max(text.chars().count() as f32 * size) + size;
+    write_sized(doc, page, (b[0], b[1] - size * 0.3), (right, b[3]), text, size)
 }

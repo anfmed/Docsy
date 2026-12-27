@@ -24,3 +24,36 @@ fn pages_text_and_docx() {
     let parts = extra::split_texts(r#"<w:tab/><w:t xml:space="preserve">a &amp; b</w:t><w:t/>"#);
     assert_eq!((parts.len(), parts[1].as_str()), (3, "a & b"));
 }
+
+#[test]
+fn edits_docx_paragraphs() {
+    use extra::ParaEdit::*;
+    let mut parts = extra::split_texts("<w:body><w:p><w:r><w:t>one</w:t></w:r></w:p></w:body>");
+    extra::edit_paragraph(&mut parts, 1, Bold).unwrap();
+    assert!(parts[0].contains("<w:rPr><w:b/></w:rPr>"));
+    extra::edit_paragraph(&mut parts, 1, AddAfter).unwrap();
+    assert_eq!(parts.len(), 5);
+    extra::edit_paragraph(&mut parts, 1, Delete).unwrap();
+    assert_eq!((parts.len(), parts[1].as_str()), (3, "New text"));
+}
+
+#[test]
+fn sets_size_font_and_alignment() {
+    use extra::ParaEdit::*;
+    let mut parts = extra::split_texts("<w:p><w:r><w:t>x</w:t></w:r></w:p>");
+    for edit in [Align("left"), Align("center"), Bigger, Bigger, Font("Arial")] {
+        extra::edit_paragraph(&mut parts, 1, edit).unwrap();
+    }
+    assert_eq!(parts[0].matches("<w:jc ").count(), 1);
+    assert!(parts[0].contains("<w:sz w:val=\"30\"/>") && parts[0].contains("Arial"));
+}
+
+#[test]
+fn replaces_a_line_and_removes_the_old_one() {
+    let mut doc = docsy::convert::images_to_pdf(&["assets/icon.png".into()]).unwrap();
+    let area = [[10.0, 10.0, 60.0, 22.0]];
+    extra::replace_line(&mut doc, 1, &area, "নতুন লাইন", true).unwrap();
+    extra::replace_line(&mut doc, 1, &area, "New", false).unwrap();
+    assert!(extra::replace_line(&mut doc, 1, &[], "x", false).is_err());
+    assert!(extra::replace_line(&mut doc, 1, &[[0.0, 0.0, 9.0, 10.0], [0.0, 60.0, 9.0, 70.0]], "x", false).is_err());
+}

@@ -101,6 +101,10 @@ class EditorActivity : Activity() {
                 }
             }
         }
+        button("Highlight, sign, write on page") {
+            startActivity(Intent(this, MarkupActivity::class.java)
+                .setData(intent.data).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
         button("Save as") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "edited.pdf"), 2)
