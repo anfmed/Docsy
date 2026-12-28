@@ -14,6 +14,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".MarkupActivity" android:process=":editor" />
+        <activity android:name=".LibraryActivity" />
         <activity android:name=".DocxEditActivity" android:process=":editor" />
         <activity android:name=".EditorActivity" android:process=":editor" />
     </application>

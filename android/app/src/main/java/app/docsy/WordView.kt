@@ -11,7 +11,7 @@ import android.webkit.WebViewClient
 object WordView {
     private const val LIMIT = 15 * 1024 * 1024
 
-    fun create(a: Activity, uri: Uri): WebView {
+    fun create(a: Activity, uri: Uri, edit: Boolean = false): WebView {
         val file = a.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
         require(file.size <= LIMIT) { "This document is too large to show" }
         fun bytes(name: String) = a.assets.open("word/$name").use { it.readBytes() }
@@ -20,7 +20,7 @@ object WordView {
 
         // Carlito and Caladea have the same letter widths as Calibri and Cambria, so lines break alike.
         val fonts = StringBuilder()
-        for ((word, ours) in listOf("Calibri" to "Carlito", "Cambria" to "Caladea")) {
+        for ((word, ours) in listOf("Calibri" to "Carlito", "Cambria" to "Caladea", "Times New Roman" to "LiberationSerif", "Arial" to "LiberationSans")) {
             for ((style, weight, slant) in listOf(Triple("Regular", "normal", "normal"), Triple("Bold", "bold", "normal"),
                 Triple("Italic", "normal", "italic"), Triple("BoldItalic", "bold", "italic"))) {
                 fonts.append("@font-face{font-family:'$word';font-weight:$weight;font-style:$slant;" +
@@ -34,10 +34,7 @@ object WordView {
             "<meta name=\"viewport\" content=\"width=850\"><style>$fonts body{margin:0}" +
             ".docx-wrapper{padding:8px!important}</style><body><div id=\"page\"></div>" +
             script("jszip.min.js") + script("docx-preview.min.js") +
-            "<script nonce=\"docsy\">var data=Uint8Array.from(atob('${base64(file)}'),function(c){return c.charCodeAt(0)});" +
-            "docx.renderAsync(data,document.getElementById('page'),null,{inWrapper:true,breakPages:true," +
-            "ignoreLastRenderedPageBreak:false,renderHeaders:true,renderFooters:true,renderFootnotes:true," +
-            "experimental:true,useBase64URL:true}).catch(function(e){document.body.textContent='Cannot show this document: '+e.message})</script>"
+            "<script nonce=\"docsy\">var EDIT=$edit,DATA='${base64(file)}';</script>" + script("page.js")
 
         return WebView(a).apply {
             settings.javaScriptEnabled = true

@@ -89,7 +89,13 @@ object Brand {
     private fun column(c: Context) = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(48, 32, 48, 16)
+    }
+
+    private fun label(c: Context, value: String, size: Float = 14f, color: Int = 0xFFB8BECC.toInt()) = TextView(c).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        gravity = Gravity.CENTER
     }
 
     private fun credits(a: Activity, box: LinearLayout) {
@@ -97,34 +103,37 @@ object Brand {
             setImageResource(R.drawable.logo)
             contentDescription = "Aethryon Labs logo"
             adjustViewBounds = true
-        }, LinearLayout.LayoutParams(360, 360))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(-1); cornerRadius = Ui.dp(a, 16).toFloat() }
+        }, LinearLayout.LayoutParams(Ui.dp(a, 112), Ui.dp(a, 112)).apply { setMargins(0, Ui.dp(a, 12), 0, Ui.dp(a, 12)) })
+        box.addView(label(a, "DEVELOPED BY", 11f))
+        box.addView(label(a, "Aethryon Labs", 17f, -1))
+        box.addView(label(a, "DEVELOPER", 11f).apply { setPadding(0, Ui.dp(a, 10), 0, 0) })
+        developers.forEach { box.addView(label(a, it, 17f, -1)) }
         val version = a.packageManager.getPackageInfo(a.packageName, 0).versionName
-        val lines = listOf("DEVELOPED BY", "Aethryon Labs", "", "DEVELOPER") + developers + listOf("", "Version $version")
-        lines.forEach { line -> box.addView(TextView(a).apply { text = line; gravity = Gravity.CENTER }) }
+        box.addView(label(a, "Version $version", 12f).apply { setPadding(0, Ui.dp(a, 10), 0, 0) })
     }
 
     fun welcome(a: Activity) {
         if (prefs(a).getBoolean("welcomed", false)) return
         val box = column(a)
-        box.addView(TextView(a).apply {
-            text = "Thank You for Choosing Our App\n\nWe're delighted to have you here! We hope you enjoy using the app and find it helpful. Your experience matters to us, and we'd love to hear your thoughts after you've had a chance to explore it."
-            gravity = Gravity.CENTER
-        })
+        box.addView(label(a, "Thank You for Choosing Our App", 16f, -1))
+        box.addView(label(a, "We're delighted to have you here! We hope you enjoy using the app and find it helpful. Your experience matters to us, and we'd love to hear your thoughts after you've had a chance to explore it."))
         credits(a, box)
-        AlertDialog.Builder(a).setTitle("Welcome!").setView(ScrollView(a).apply { addView(box) })
-            .setCancelable(false)
-            .setPositiveButton("Get Started") { _, _ -> prefs(a).edit().putBoolean("welcomed", true).apply() }
-            .show()
+        val dialog = Ui.sheet(a, "Welcome!", box)
+        dialog.setCancelable(false)
+        Ui.action(box, "Get Started", Ui.ACCENT) {
+            prefs(a).edit().putBoolean("welcomed", true).apply()
+            dialog.dismiss()
+        }
     }
 
     fun about(a: Activity) {
         val box = column(a)
         credits(a, box)
-        AlertDialog.Builder(a).setTitle("About Docsy").setView(ScrollView(a).apply { addView(box) })
-            .setPositiveButton("Support") { _, _ -> open(a, supportUrl(a)) }
-            .setNegativeButton("Get In Touch") { _, _ -> open(a, getInTouchUrl(a)) }
-            .setNeutralButton("Close", null)
-            .show()
+        val dialog = Ui.sheet(a, "About Docsy", box)
+        Ui.action(box, "\u2665 Support", Ui.ACCENT) { open(a, supportUrl(a)) }
+        Ui.action(box, "Get In Touch", Ui.BG) { open(a, getInTouchUrl(a)) }
+        Ui.action(box, "Close", 0) { dialog.dismiss() }
     }
 
     fun feedback(a: Activity) {
@@ -132,18 +141,21 @@ object Brand {
         val category = Spinner(a).apply {
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, categories)
         }
-        val message = EditText(a).apply { hint = "Your message (3 to 2000 characters)"; minLines = 3 }
+        val message = EditText(a).apply { hint = "Your message (3 to 2000 characters)"; minLines = 4; gravity = Gravity.TOP }
         val contact = EditText(a).apply { hint = "Contact (optional)" }
-        listOf(category, message, contact).forEach { box.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        val dialog = AlertDialog.Builder(a).setTitle("Feedback").setView(box)
-            .setPositiveButton("Send", null).setNegativeButton("Close", null).show()
-        val send = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        // Set here so the dialog stays open, and keeps the text, if sending fails.
-        send.setOnClickListener {
+        listOf<android.view.View>(category, message, contact).forEach {
+            it.background = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.BG); cornerRadius = Ui.dp(a, 12).toFloat() }
+            val p = Ui.dp(a, 12)
+            it.setPadding(p, p, p, p)
+            box.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = p })
+        }
+        val dialog = Ui.sheet(a, "Feedback", box)
+        lateinit var send: Button
+        send = Ui.action(box, "Send", Ui.ACCENT) {
             val text = message.text.toString()
             if (text.length !in 3..2000) {
                 message.error = "3 to 2000 characters"
-                return@setOnClickListener
+                return@action
             }
             send.isEnabled = false
             val body = JSONObject().put("source", "app.docsy").put("message", text)
@@ -173,5 +185,6 @@ object Brand {
                 }
             }.start()
         }
+        Ui.action(box, "Close", 0) { dialog.dismiss() }
     }
 }

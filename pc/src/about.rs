@@ -58,6 +58,11 @@ impl Panels {
                     ui.close_menu();
                 }
             });
+        }
+    }
+
+    pub fn support(&mut self, ui: &mut egui::Ui) {
+        {
             let accent = ui.visuals().selection.bg_fill;
             let text = egui::RichText::new("\u{2665} Support").color(Color32::WHITE);
             if ui.add(egui::Button::new(text).fill(accent)).clicked() {
@@ -84,20 +89,21 @@ impl Panels {
             })
             .clone();
         let window = |title: &str| {
-            egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            egui::Window::new(title).frame(egui::Frame::window(&ctx.style()).inner_margin(22.0)).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         };
         if self.welcome {
             let mut done = false;
             window("Welcome!").show(ctx, |ui| {
                 ui.set_width(340.0);
-                ui.vertical_centered(|ui| {
+                let room = (ui.ctx().screen_rect().height() - 110.0).max(200.0);
+                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| ui.vertical_centered(|ui| {
                     ui.heading("Thank You for Choosing Our App");
                     ui.label("We're delighted to have you here! We hope you enjoy using the app and find it helpful. Your experience matters to us, and we'd love to hear your thoughts after you've had a chance to explore it.");
                     ui.separator();
                     credits(ui, &logo);
                     ui.add_space(8.0);
                     done = ui.button("Get Started").clicked();
-                });
+                }));
             });
             if done {
                 self.welcome = false;

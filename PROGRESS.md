@@ -43,3 +43,5 @@ Batch done: Android DOCX styles/header/footer/numbering/text box/page width, And
 Next: built-in PC fallback styles, Android .doc, sidebar icons, background conversion.
 Batch done: Android per-page header/footer, anchored text boxes, live page previews, .doc text (not compiled); PC background conversion, fallback styles, sidebar icons.
 Requirement: DOCX must look as made in Word. PC uses Word, then LibreOffice, then a simple view. Android uses docx-preview (assets/word). Old .doc dropped by the owner.
+Batch done: Android device documents (PDF/Word/Text) and Docsy folders, edit icon in the title bar (not compiled); PC starts maximized.
+Library now uses folders picked by the user (no storage permission, Play Store friendly).

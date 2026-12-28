@@ -120,8 +120,11 @@ impl eframe::App for Viewer {
         });
         egui::TopBottomPanel::top("bar").show(ctx, |ui| {
             ui.add_space(4.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.panels.bar(ui);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.panels.support(ui);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        self.panels.bar(ui);
                 ui.menu_button("View", |ui| {
                     ui.checkbox(&mut dark, "Dark pages");
                     if ui.checkbox(&mut self.light, "Light window").changed() {
@@ -142,7 +145,6 @@ impl eframe::App for Viewer {
                         }
                     }
                 });
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if ui.button("Open").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Documents", &["pdf", "docx"]).pick_file() {
                             self.open(p);
@@ -186,6 +188,7 @@ impl eframe::App for Viewer {
                         }
                         ui.label(&self.found);
                     }
+                    });
                 });
             });
             ui.add_space(4.0);

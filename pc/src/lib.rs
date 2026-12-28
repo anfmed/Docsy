@@ -118,6 +118,9 @@ mod tests {
 pub fn window(size: [f32; 2]) -> eframe::NativeOptions {
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap_or_default().to_rgba8();
     let icon = egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() };
-    let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size(size).with_min_inner_size([900.0, 560.0]);
+    let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size(size)
+        // Maximized always fits the screen, whatever the display scaling is.
+        .with_maximized(true)
+        .with_min_inner_size([640.0, 420.0]);
     eframe::NativeOptions { viewport, ..Default::default() }
 }
