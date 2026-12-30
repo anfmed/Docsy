@@ -21,6 +21,68 @@ fn call(name: &str, a: &Value) -> Result<String, Box<dyn std::error::Error>> {
             ops::watermark(&mut doc, s("text")?)?;
             doc.save(out()?)?;
         }
+        "pdf_extract_pages" | "pdf_rotate" | "pdf_delete_pages" => {
+            let mut doc = doc;
+            let list = crate::pages::parse_range(s("pages")?, doc.get_pages().len() as u32)?;
+            match name {
+                "pdf_extract_pages" => crate::pages::keep(&mut doc, &list)?,
+                "pdf_rotate" => crate::pages::rotate(&mut doc, &list)?,
+                _ => crate::pages::delete(&mut doc, &list)?,
+            }
+            doc.save(out()?)?;
+        }
+        "pdf_form_fields" => return Ok(tools::text_fields(&doc).iter().map(|(n, v)| format!("{n}={v}\n")).collect()),
+        "pdf_fill_field" => {
+            let mut doc = doc;
+            if !tools::fill_field(&mut doc, s("field")?, s("value")?) {
+                return Err("no such field".into());
+            }
+            doc.save(out()?)?;
+        }
+        "pdf_merge" => {
+            crate::ops::merge(vec![doc, Document::load(s("path2")?)?]).save(out()?)?;
+        }
+        "pdf_lock" => {
+            crate::lock::lock(&doc, s("password")?)?.save(out()?)?;
+        }
+        "pdf_annotations" => return Ok(tools::annotations(&doc, s("page")?.parse()?).join("\n")),
+        "pdf_extract_images" => return Ok(format!("{} saved", crate::convert::extract_images(&doc, s("folder")?.as_ref())?)),
+        "pdf_blank_page" | "pdf_move_page" | "pdf_title" | "pdf_compress" => {
+            let mut doc = doc;
+            match name {
+                "pdf_blank_page" => crate::extra::blank_after(&mut doc, s("page")?.parse()?)?,
+                "pdf_move_page" => crate::pages::reorder(&mut doc, s("page")?.parse()?, s("to")?.parse()?)?,
+                "pdf_title" => crate::convert::set_title(&mut doc, s("title")?)?,
+                _ => {
+                    doc.prune_objects();
+                    doc.compress();
+                }
+            }
+            doc.save(out()?)?;
+        }
+        "pdf_redact" => {
+            let mut doc = doc;
+            let n = |k: &str| -> Result<f32, Box<dyn std::error::Error>> { Ok(s(k)?.parse()?) };
+            crate::markup::redact(&mut doc, s("page")?.parse()?, (n("left")?, n("top")?), (n("right")?, n("bottom")?))?;
+            doc.save(out()?)?;
+        }
+        "pdf_info" => return Ok(tools::info(&doc)),
+        "pdf_replace_text" => {
+            let mut doc = doc;
+            let n = crate::extra::replace_all(&mut doc, s("find")?, s("new")?)?;
+            doc.save(out()?)?;
+            return Ok(format!("{n} changed"));
+        }
+        "pdf_add_note" => {
+            let mut doc = doc;
+            tools::add_note(&mut doc, s("page")?.parse()?, s("text")?)?;
+            doc.save(out()?)?;
+        }
+        "pdf_number_pages" => {
+            let mut doc = doc;
+            crate::extra::number_pages(&mut doc)?;
+            doc.save(out()?)?;
+        }
         _ => return Err("unknown tool".into()),
     }
     Ok("done".into())
@@ -33,7 +95,15 @@ pub fn handle(req: &Value) -> Option<Value> {
             "serverInfo": {"name": "docsy", "version": env!("CARGO_PKG_VERSION")}}),
         "tools/list" => {
             let list: Vec<Value> = [("pdf_text", vec!["path"]), ("pdf_search", vec!["path", "query"]),
-                ("pdf_export", vec!["path", "output"]), ("pdf_watermark", vec!["path", "text", "output"])]
+                ("pdf_export", vec!["path", "output"]), ("pdf_watermark", vec!["path", "text", "output"]),
+                ("pdf_extract_pages", vec!["path", "pages", "output"]), ("pdf_rotate", vec!["path", "pages", "output"]),
+                ("pdf_delete_pages", vec!["path", "pages", "output"]), ("pdf_number_pages", vec!["path", "output"]), ("pdf_info", vec!["path"]), ("pdf_annotations", vec!["path", "page"]),
+                ("pdf_extract_images", vec!["path", "folder"]), ("pdf_blank_page", vec!["path", "page", "output"]),
+                ("pdf_move_page", vec!["path", "page", "to", "output"]), ("pdf_title", vec!["path", "title", "output"]),
+                ("pdf_compress", vec!["path", "output"]), ("pdf_redact", vec!["path", "page", "left", "top", "right", "bottom", "output"]), ("pdf_form_fields", vec!["path"]),
+                ("pdf_fill_field", vec!["path", "field", "value", "output"]), ("pdf_merge", vec!["path", "path2", "output"]),
+                ("pdf_lock", vec!["path", "password", "output"]),
+                ("pdf_replace_text", vec!["path", "find", "new", "output"]), ("pdf_add_note", vec!["path", "page", "text", "output"])]
                 .iter()
                 .map(|(name, keys)| {
                     let props: serde_json::Map<String, Value> =

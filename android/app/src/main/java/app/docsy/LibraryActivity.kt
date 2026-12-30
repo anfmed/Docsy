@@ -45,6 +45,16 @@ class LibraryActivity : Activity() {
         scan()
     }
 
+    private var fromHome = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        tab = intent.getStringExtra("tab") ?: "All"
+        folder = intent.getStringExtra("folder")
+        fromHome = folder != null
+        if (intent.getBooleanExtra("create", false) && state == null) create()
+    }
+
     override fun onResume() {
         super.onResume()
         draw()
@@ -101,15 +111,14 @@ class LibraryActivity : Activity() {
         if (sources().isEmpty() && inside == null && tab != "Folders") {
             note(root, "Choose a folder, such as Documents. Docsy lists what is inside it. Nothing is uploaded.")
             Ui.action(root, "Choose folder", Ui.ACCENT) { choose() }
-            Ui.action(root, "My Docsy folders", Ui.CARD) { tab = "Folders"; draw() }
-        } else if (inside == null) {
+                    } else if (inside == null) {
             val tabs = LinearLayout(this)
-            for (name in kinds.keys + "Folders") {
+            for (name in if (tab == "Folders") emptySet() else kinds.keys) {
                 tabs.addView(Button(this).apply {
                     text = name
                     Ui.style(this, if (name == tab) Ui.ACCENT else Ui.CARD)
                     setOnClickListener { tab = name; draw() }
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(4, 0, 4, pad) })
+                }, LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f).apply { setMargins(4, 0, 4, pad) })
             }
             root.addView(tabs)
             if (tab == "Folders") {
@@ -181,7 +190,7 @@ class LibraryActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (folder != null) {
+        if (folder != null && !fromHome) {
             folder = null
             draw()
         } else super.onBackPressed()

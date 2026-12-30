@@ -11,6 +11,21 @@ docsy-cli export IN.pdf OUT.md|OUT.docx
 docsy-cli note IN.pdf PAGE TEXT OUT.pdf
 docsy-cli fill IN.pdf FIELD VALUE OUT.pdf
 docsy-cli mcp
+docsy-cli highlight|redact IN.pdf PAGE LEFT TOP RIGHT BOTTOM OUT.pdf
+docsy-cli delete-note IN.pdf PAGE INDEX OUT.pdf
+docsy-cli version
+docsy-cli sign IN.pdf CERT.p12 OUT.pdf   (password from DOCSY_CERT_PASSWORD)
+docsy-cli fields IN.pdf
+docsy-cli annotations IN.pdf PAGE
+docsy-cli blank IN.pdf PAGE OUT.pdf
+docsy-cli info IN.pdf
+docsy-cli replace IN.pdf FIND NEW OUT.pdf
+docsy-cli images IN.pdf FOLDER
+docsy-cli move IN.pdf FROM TO OUT.pdf
+docsy-cli rotate|delete IN.pdf 1-3,5 OUT.pdf
+docsy-cli number IN.pdf OUT.pdf
+docsy-cli compress IN.pdf OUT.pdf
+docsy-cli title IN.pdf TITLE OUT.pdf
 docsy-cli ocr IN.pdf OUT.pdf
 docsy-cli img2pdf OUT.pdf PICTURE...
 docsy-cli png IN.pdf PAGE OUT.png
@@ -76,6 +91,71 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let list = docsy::pages::parse_range(range, doc.get_pages().len() as u32)?;
             docsy::pages::keep(&mut doc, &list)?;
             doc.save(out)?;
+        }
+        [action @ ("rotate" | "delete"), input, range, out] => {
+            let mut doc = Document::load(input)?;
+            let list = docsy::pages::parse_range(range, doc.get_pages().len() as u32)?;
+            if action == "rotate" { docsy::pages::rotate(&mut doc, &list)?; } else { docsy::pages::delete(&mut doc, &list)?; }
+            doc.save(out)?;
+        }
+        ["number", input, out] => {
+            let mut doc = Document::load(input)?;
+            docsy::extra::number_pages(&mut doc)?;
+            doc.save(out)?;
+        }
+        ["compress", input, out] => {
+            let mut doc = Document::load(input)?;
+            doc.prune_objects();
+            doc.compress();
+            doc.save_modern(&mut std::fs::File::create(out)?)?;
+        }
+        ["title", input, title, out] => {
+            let mut doc = Document::load(input)?;
+            docsy::convert::set_title(&mut doc, title)?;
+            doc.save(out)?;
+        }
+        ["info", input] => println!("{}", docsy::tools::info(&Document::load(input)?)),
+        ["replace", input, find, new, out] => {
+            let mut doc = Document::load(input)?;
+            println!("{} changed", docsy::extra::replace_all(&mut doc, find, new)?);
+            doc.save(out)?;
+        }
+        ["images", input, folder] => println!("{}", docsy::convert::extract_images(&Document::load(input)?, folder.as_ref())?),
+        ["move", input, from, to, out] => {
+            let mut doc = Document::load(input)?;
+            docsy::pages::reorder(&mut doc, from.parse()?, to.parse()?)?;
+            doc.save(out)?;
+        }
+        ["fields", input] => {
+            for (name, value) in docsy::tools::text_fields(&Document::load(input)?) {
+                println!("{name}\t{value}");
+            }
+        }
+        ["annotations", input, page] => println!("{}", docsy::tools::annotations(&Document::load(input)?, page.parse()?).join("\n")),
+        ["blank", input, page, out] => {
+            let mut doc = Document::load(input)?;
+            docsy::extra::blank_after(&mut doc, page.parse()?)?;
+            doc.save(out)?;
+        }
+        [action @ ("highlight" | "redact"), input, page, l, t, r, b, out] => {
+            let mut doc = Document::load(input)?;
+            let (from, to) = ((l.parse()?, t.parse()?), (r.parse()?, b.parse()?));
+            if action == "redact" {
+                docsy::markup::redact(&mut doc, page.parse()?, from, to)?;
+            } else {
+                docsy::markup::mark(&mut doc, page.parse()?, docsy::markup::Tool::Highlight, &[from, to])?;
+            }
+            doc.save(out)?;
+        }
+        ["delete-note", input, page, index, out] => {
+            let mut doc = Document::load(input)?;
+            docsy::tools::delete_annotation(&mut doc, page.parse()?, index.parse()?)?;
+            doc.save(out)?;
+        }
+        ["version"] => println!("{}", env!("CARGO_PKG_VERSION")),
+        ["sign", input, cert, out] => {
+            let password = std::env::var("DOCSY_CERT_PASSWORD").unwrap_or_default();
+            std::fs::write(out, docsy::sign::sign(&Document::load(input)?, &std::fs::read(cert)?, &password)?)?;
         }
         ["mcp"] => docsy::mcp::serve()?,
         _ => return Err(USAGE.into()),

@@ -30,6 +30,6 @@ object Recent {
 
     private fun put(c: Context, name: String, uri: Uri) {
         val entries = listOf(name.replace('\t', ' ').replace('\n', ' ') to uri) + list(c).filter { it.second != uri }
-        prefs(c).edit().putString("files", entries.take(5).joinToString("\n") { "${it.second}\t${it.first}" }).apply()
+        prefs(c).edit().putString("files", entries.take(20).joinToString("\n") { "${it.second}\t${it.first}" }).apply()
     }
 }

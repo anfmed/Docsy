@@ -57,3 +57,15 @@ fn replaces_a_line_and_removes_the_old_one() {
     assert!(extra::replace_line(&mut doc, 1, &[], "x", false).is_err());
     assert!(extra::replace_line(&mut doc, 1, &[[0.0, 0.0, 9.0, 10.0], [0.0, 60.0, 9.0, 70.0]], "x", false).is_err());
 }
+
+#[test]
+fn bangla_replaces_a_run_by_redrawing_it() {
+    let mut doc = docsy::convert::images_to_pdf(&["assets/logo.png".into()]).unwrap();
+    let page = doc.get_pages()[&1];
+    let text = doc.add_object(lopdf::Stream::new(dictionary! {}, b"BT /F 14 Tf 20 100 Td (Hello) Tj ET".to_vec()));
+    let font = dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" };
+    let dict = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    dict.set("Contents", text);
+    dict.set("Resources", dictionary! { "Font" => dictionary! { "F" => font } });
+    assert!(extra::replace_run(&mut doc, 1, 3, "বাংলা").unwrap(), "should be redrawn");
+}

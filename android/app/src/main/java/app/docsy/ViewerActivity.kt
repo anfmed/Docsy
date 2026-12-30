@@ -17,6 +17,7 @@ import android.widget.*
 class ViewerActivity : Activity() {
     private var pdf: PdfRenderer? = null
     private var viewing = false
+    private var pages: ListView? = null
     private var current: Uri? = null
     private var editor: Class<*>? = null
     private var zoom = 1f
@@ -40,30 +41,16 @@ class ViewerActivity : Activity() {
         viewing = false
         editor = null
         invalidateOptionsMenu()
-        val m = Ui.dp(this, 16)
-        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
-        val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        center.addView(ImageView(this).apply { setImageResource(R.drawable.icon) }, Ui.dp(this, 96), Ui.dp(this, 96))
-        center.addView(TextView(this).apply {
-            text = "Docsy"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, m, 0, 0)
-        })
-        center.addView(TextView(this).apply {
-            text = "View and edit PDF and Word files"; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER; setPadding(0, 4, 0, m * 2)
-        })
-        center.addView(button("Open a document", Ui.ACCENT) { pick() }, -1, Ui.dp(this, 54))
-        center.addView(button("Documents on this device", Ui.CARD) {
-            startActivity(Intent(this, LibraryActivity::class.java))
-        }, LinearLayout.LayoutParams(-1, Ui.dp(this, 54)).apply { topMargin = m / 2 })
-        for ((name, uri) in Recent.list(this)) {
-            center.addView(button(name, Ui.CARD) { show(uri) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = m / 2 })
-        }
-        root.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { setMargins(m * 2, 0, m * 2, 0) })
-        root.addView(button("\u2665 Support", Ui.ACCENT) { Brand.open(this, Brand.supportUrl(this)) },
-            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(m, m, m, m) })
-        setContentView(root)
+        setContentView(Home.build(this) { show(it) })
     }
 
-    private fun pick() {
+    // Recent files and folders may have changed while another screen was open.
+    override fun onResume() {
+        super.onResume()
+        if (!viewing) home()
+    }
+
+    fun pick() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
         i.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
@@ -84,8 +71,9 @@ class ViewerActivity : Activity() {
         viewing = true
         current = uri
         editor = null
+        pages = null
         zoom = 1f
-        Recent.add(this, uri)
+        if (uri.path?.startsWith(cacheDir.path) != true) Recent.add(this, uri)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
         try {
             val path = uri.path?.lowercase() ?: ""
@@ -102,7 +90,7 @@ class ViewerActivity : Activity() {
             } else {
                 pdf?.close()
                 pdf = PdfRenderer(contentResolver.openFileDescriptor(uri, "r")!!)
-                val list = ListView(this).apply {
+                val list = ListView(this).also { pages = it }.apply {
                     adapter = Pages()
                     divider = android.graphics.drawable.ColorDrawable(Ui.BG)
                     dividerHeight = Ui.dp(context, 8)
@@ -112,6 +100,9 @@ class ViewerActivity : Activity() {
                     LinearLayout.LayoutParams(-1, 0, 1f))
                 editor = EditorActivity::class.java
             }
+        } catch (e: SecurityException) {
+            PdfTools.unlock(this, uri) { show(it) }
+            root.addView(TextView(this).apply { text = "This PDF is locked"; setTextColor(Color.WHITE); setPadding(48, 48, 48, 48) })
         } catch (e: Exception) {
             root.addView(TextView(this).apply { text = "Cannot open: ${e.message}"; setPadding(48, 48, 48, 48) })
         }
@@ -123,6 +114,10 @@ class ViewerActivity : Activity() {
         if (editor != null) {
             menu.add(0, 3, 0, "Edit").setIcon(R.drawable.ic_edit).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         }
+        if (pages != null) {
+            menu.add(0, 4, 0, "Search")
+            menu.add(0, 5, 0, "Copy page text")
+        }
         menu.add(0, 1, 0, "Feedback")
         menu.add(0, 2, 1, "About")
         return true
@@ -132,6 +127,8 @@ class ViewerActivity : Activity() {
         when (item.itemId) {
             1 -> Brand.feedback(this)
             2 -> Brand.about(this)
+            4 -> PdfTools.search(this, current!!) { pages?.setSelection(it) }
+            5 -> PdfTools.copy(this, current!!, pages?.firstVisiblePosition ?: 0)
             else -> editor?.let { startActivity(Intent(this, it).setData(current).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
         }
         return true
@@ -157,6 +154,7 @@ class ViewerActivity : Activity() {
 
     override fun onDestroy() {
         pdf?.close()
+        if (isFinishing) java.io.File(cacheDir, "unlocked.pdf").delete()
         super.onDestroy()
     }
 }

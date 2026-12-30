@@ -36,23 +36,21 @@ pub fn items(doc: &Document, number: u32) -> Res<Vec<Item>> {
     let res = resources(doc, id);
     let fonts = dict_of(doc, res.get(b"Font").ok());
     let xobjects = dict_of(doc, res.get(b"XObject").ok());
-    let mut simple = false;
+    let mut font = Dictionary::new();
     let mut found = Vec::new();
     for (i, op) in content.operations.iter().enumerate() {
         let name = op.operands.first().and_then(|o| o.as_name().ok());
         match op.operator.as_str() {
-            "Tf" => {
-                let font = dict_of(doc, name.and_then(|n| fonts.get(n).ok()));
-                simple = font.get(b"Subtype").and_then(|o| o.as_name()).is_ok_and(|s| s != b"Type0");
-            }
-            "Tj" | "TJ" if simple => {
+            "Tf" => font = dict_of(doc, name.and_then(|n| fonts.get(n).ok())),
+            "Tj" | "TJ" => {
                 let parts: Vec<&Object> = match op.operands.first() {
                     Some(Object::Array(a)) => a.iter().collect(),
                     other => other.into_iter().collect(),
                 };
                 let bytes: Vec<u8> = parts.iter().filter_map(|o| o.as_str().ok()).flatten().copied().collect();
-                if !bytes.is_empty() && bytes.iter().all(|b| (32..127).contains(b)) {
-                    found.push(Item::Text(i, String::from_utf8_lossy(&bytes).into_owned()));
+                let text = font.get_font_encoding(doc).ok().and_then(|e| Document::decode_text(&e, &bytes).ok());
+                if let Some(text) = text.filter(|t| !t.is_empty() && !t.chars().any(|c| c.is_control() || c == '\u{FFFD}')) {
+                    found.push(Item::Text(i, text));
                 }
             }
             "Do" => {
@@ -82,9 +80,6 @@ fn write(doc: &mut Document, id: ObjectId, content: Content) -> Res<()> {
 
 /// Replace one text run. Embedded subset fonts may lack letters, so those use Helvetica.
 pub fn replace_text(doc: &mut Document, number: u32, at: usize, text: &str) -> Res<()> {
-    if !text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
-        return Err("Only English characters can be typed for now".into());
-    }
     let (id, mut content) = page(doc, number)?;
     let mut res = resources(doc, id);
     let mut fonts = dict_of(doc, res.get(b"Font").ok());
@@ -92,18 +87,27 @@ pub fn replace_text(doc: &mut Document, number: u32, at: usize, text: &str) -> R
         .find(|o| o.operator == "Tf").ok_or("no font")?.operands.clone();
     let name = current.first().ok_or("no font")?.as_name()?;
     let font = dict_of(doc, fonts.get(name).ok());
+    let composite = font.get(b"Subtype").and_then(|o| o.as_name()).is_ok_and(|s| s == b"Type0");
     let subset = font.get(b"BaseFont").and_then(|o| o.as_name()).is_ok_and(|n| n.contains(&b'+'));
-    let show = Operation::new("Tj", vec![Object::string_literal(text)]);
-    let new = if subset {
-        let helvetica = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1",
-            "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
-        fonts.set("DocsyF", helvetica);
-        res.set("Font", fonts);
-        doc.get_object_mut(id)?.as_dict_mut()?.set("Resources", res);
-        let size = current.get(1).ok_or("no size")?.clone();
-        vec![Operation::new("Tf", vec!["DocsyF".into(), size]), show, Operation::new("Tf", current.clone())]
-    } else {
-        vec![show]
+    // Indic scripts need shaping, which writing character codes cannot do.
+    let shaped = text.chars().any(|c| ('\u{0900}'..='\u{0DFF}').contains(&c));
+    let own = font.get_font_encoding(doc).ok().and_then(|e| {
+        let bytes = Document::encode_text(&e, text);
+        Document::decode_text(&e, &bytes).is_ok_and(|back| back == text).then_some(bytes)
+    });
+    let new = match own.filter(|_| !shaped && (composite || !subset)) {
+        Some(bytes) => vec![Operation::new("Tj", vec![Object::String(bytes, lopdf::StringFormat::Hexadecimal)])],
+        None if text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) => {
+            let helvetica = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1",
+                "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+            fonts.set("DocsyF", helvetica);
+            res.set("Font", fonts);
+            doc.get_object_mut(id)?.as_dict_mut()?.set("Resources", res);
+            let size = current.get(1).ok_or("no size")?.clone();
+            vec![Operation::new("Tf", vec!["DocsyF".into(), size]), Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("Tf", current.clone())]
+        }
+        None => return Err("This font lacks those letters. Use 'Edit a text line' instead".into()),
     };
     content.operations.splice(at..=at, new);
     write(doc, id, content)

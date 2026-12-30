@@ -40,3 +40,25 @@ fn moves_and_replaces_an_image() {
     textedit::replace_image(&mut doc, 1, at, "assets/icon.png".as_ref()).unwrap();
     assert!(matches!(textedit::items(&doc, 1).unwrap()[0], Item::Image(_)));
 }
+
+#[test]
+fn edits_with_the_documents_own_unicode_font() {
+    let cmap = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n3 beginbfchar\n<0001> <00E9>\n<0002> <0074>\n<0003> <0061>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    let mut doc = Document::with_version("1.7");
+    let root = doc.new_object_id();
+    let map = doc.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+    let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "ABCDEF+X",
+        "Encoding" => "Identity-H", "ToUnicode" => map });
+    let text = doc.add_object(Stream::new(dictionary! {}, b"BT /F 12 Tf <000100020003> Tj ET".to_vec()));
+    let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => root, "Contents" => text,
+        "Resources" => dictionary! { "Font" => dictionary! { "F" => font } } });
+    doc.objects.insert(root, dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] }.into());
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
+    doc.trailer.set("Root", catalog);
+
+    let Item::Text(at, old) = textedit::items(&doc, 1).unwrap()[0].clone() else { panic!() };
+    assert_eq!(old, "\u{e9}ta");
+    textedit::replace_text(&mut doc, 1, at, "tat\u{e9}").unwrap();
+    assert!(textedit::items(&doc, 1).unwrap().contains(&Item::Text(at, "tat\u{e9}".into())));
+    assert!(textedit::replace_text(&mut doc, 1, at, "বাংলা").is_err());
+}

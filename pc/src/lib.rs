@@ -4,17 +4,18 @@ pub mod convert;
 pub mod docx;
 pub mod extra;
 pub mod glyphs;
+pub mod host;
 pub mod lock;
 pub mod markup;
 pub mod mcp;
-pub mod office;
 pub mod ops;
 pub mod pages;
 pub mod shape;
+pub mod sign;
 pub mod textedit;
 pub mod tools;
 
-use eframe::egui::{self, Color32, ColorImage};
+use egui::{self, Color32, ColorImage};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -25,13 +26,19 @@ use std::{io::Read, path::Path};
 pub fn theme(ctx: &egui::Context) {
     // Ctrl +/- zooms the page, not the whole window.
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    // The Windows interface font, when present.
-    if let Ok(data) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("system".into(), egui::FontData::from_owned(data));
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "system".into());
-        ctx.set_fonts(fonts);
+    // The Windows interface fonts. Elsewhere the built-in ones remain as a fallback.
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, file) in [("text", "segoeui.ttf"), ("symbols", "seguisym.ttf")] {
+        if let Ok(data) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
+            fonts.font_data.insert(name.into(), egui::FontData::from_owned(data));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                let list = fonts.families.entry(family).or_default();
+                let at = if name == "text" { 0 } else { list.len().min(1) };
+                list.insert(at, name.into());
+            }
+        }
     }
+    ctx.set_fonts(fonts);
     themed(ctx, true);
 }
 
@@ -115,12 +122,3 @@ mod tests {
     }
 }
 
-pub fn window(size: [f32; 2]) -> eframe::NativeOptions {
-    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap_or_default().to_rgba8();
-    let icon = egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() };
-    let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size(size)
-        // Maximized always fits the screen, whatever the display scaling is.
-        .with_maximized(true)
-        .with_min_inner_size([640.0, 420.0]);
-    eframe::NativeOptions { viewport, ..Default::default() }
-}

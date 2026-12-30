@@ -1,6 +1,6 @@
 //! Welcome, About, Support and Feedback UI for the viewer.
 use crate::brand;
-use eframe::egui::{self, Color32};
+use egui::{self, Color32};
 use std::sync::mpsc::{channel, Receiver};
 
 #[derive(Default)]
@@ -36,11 +36,26 @@ fn credits(ui: &mut egui::Ui, logo: &egui::TextureHandle) {
     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
 }
 
+/// The main action of a dialog: wide and filled.
+fn primary(ui: &mut egui::Ui, label: &str) -> bool {
+    let text = egui::RichText::new(label).size(16.0).color(Color32::WHITE);
+    let fill = ui.visuals().selection.bg_fill;
+    ui.add(egui::Button::new(text).fill(fill).min_size(egui::vec2(220.0, 40.0))).clicked()
+}
+
 fn open(ctx: &egui::Context, url: String) {
     ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
 impl Panels {
+    pub fn show_about(&mut self) {
+        self.about = true;
+    }
+
+    pub fn welcome_open(&self) -> bool {
+        self.welcome
+    }
+
     /// Buttons for the right end of the top bar.
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         {
@@ -102,7 +117,7 @@ impl Panels {
                     ui.separator();
                     credits(ui, &logo);
                     ui.add_space(8.0);
-                    done = ui.button("Get Started").clicked();
+                    done = primary(ui, "Get Started");
                 }));
             });
             if done {
@@ -145,7 +160,7 @@ impl Panels {
             egui::ComboBox::from_label("Category").show_index(ui, &mut self.category, CATEGORIES.len(), |i| CATEGORIES[i]);
             ui.add(egui::TextEdit::multiline(&mut self.message).char_limit(2000).hint_text("Your message"));
             ui.add(egui::TextEdit::singleline(&mut self.contact).hint_text("Contact (optional)"));
-            if ui.add_enabled(self.sending.is_none(), egui::Button::new("Send")).clicked() {
+            if self.sending.is_none() && primary(ui, "Send") {
                 let (tx, rx) = channel();
                 let (m, c, k, repaint) = (self.message.clone(), self.contact.clone(), CATEGORIES[self.category], ctx.clone());
                 std::thread::spawn(move || {

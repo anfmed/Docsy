@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:icon="@drawable/icon" android:label="Docsy" android:theme="@android:style/Theme.DeviceDefault">
+    <application android:name=".App" android:enableOnBackInvokedCallback="false" android:icon="@drawable/icon" android:label="Docsy" android:theme="@android:style/Theme.DeviceDefault">
         <activity android:name=".ViewerActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -15,7 +15,7 @@
         </activity>
         <activity android:name=".MarkupActivity" android:process=":editor" />
         <activity android:name=".LibraryActivity" />
-        <activity android:name=".DocxEditActivity" android:process=":editor" />
+        <activity android:name=".DocxEditActivity" />
         <activity android:name=".EditorActivity" android:process=":editor" />
     </application>
 </manifest>

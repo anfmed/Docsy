@@ -391,3 +391,22 @@ pub fn replace_line(doc: &mut Document, page: u32, areas: &[[f32; 4]], text: &st
     let right = b[0] + (b[2] - b[0]).max(text.chars().count() as f32 * size) + size;
     write_sized(doc, page, (b[0], b[1] - size * 0.3), (right, b[3]), text, size)
 }
+
+/// Change one text run with its own font if possible, otherwise redraw it in place.
+/// Returns true if it had to be redrawn, which turns the page into a picture.
+pub fn replace_run(doc: &mut Document, page: u32, at: usize, text: &str) -> Res<bool> {
+    let old = textedit::items(doc, page)?.into_iter().find_map(|i| match i {
+        textedit::Item::Text(p, t) if p == at => Some(t),
+        _ => None,
+    }).ok_or("text not found")?;
+    if textedit::replace_text(doc, page, at, text).is_ok() {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    doc.clone().save_to(&mut bytes)?;
+    let letters = crate::glyphs::letters(&crate::open_pdf(bytes, "")?, page as usize - 1);
+    let mut areas = crate::glyphs::search(&letters, &old);
+    areas.truncate(old.chars().count());
+    replace_line(doc, page, &areas, text, true)?;
+    Ok(true)
+}

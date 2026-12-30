@@ -127,7 +127,8 @@ pub fn send_feedback(message: &str, category: &str, contact: &str) -> Result<(),
 
 /// Windows: list Docsy under "Open with" for PDF and DOCX (current user only).
 pub fn register_file_types() -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
+    // Files open in the lightweight viewer, even when registered from the full one.
+    let exe = std::env::current_exe()?.with_file_name(format!("docsy{}", std::env::consts::EXE_SUFFIX));
     let command = format!("\"{}\" \"%1\"", exe.display());
     let reg = |args: &[&str]| -> std::io::Result<()> {
         let ok = std::process::Command::new("reg").arg("add").args(args).arg("/f").status()?.success();

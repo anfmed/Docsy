@@ -151,3 +151,9 @@ pub fn delete_annotation(doc: &mut Document, page: u32, index: usize) -> Res<()>
     doc.prune_objects();
     Ok(())
 }
+
+/// Short facts about a document.
+pub fn info(doc: &Document) -> String {
+    let fields = text_fields(doc).len();
+    format!("PDF {}, {} pages, {fields} text fields", doc.version, doc.get_pages().len())
+}

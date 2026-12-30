@@ -33,7 +33,7 @@ class MarkupActivity : Activity() {
         canvas = PageView(this) { points -> apply(points, text.text.toString()) }
         val tools = Spinner(this).apply {
             adapter = ArrayAdapter(this@MarkupActivity, android.R.layout.simple_spinner_dropdown_item,
-                arrayOf("Highlight", "Draw / Sign", "Write text", "Erase and rewrite (drag a box)"))
+                arrayOf("Highlight", "Draw / Sign", "Write text", "Erase and rewrite (drag a box)", "Redact (drag a box)"))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, i: Int, id: Long) { tool = i }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -98,6 +98,10 @@ class MarkupActivity : Activity() {
                     else -> PointF(box.lowerLeftX + u, box.upperRightY - v)
                 }
             }
+            if (tool == 4) {
+                redact(points.first(), points.last(), bitmap.width)
+                return
+            }
             PDPageContentStream(doc, target, PDPageContentStream.AppendMode.APPEND, true, true).use { out ->
                 val a = map(points.first())
                 val b = map(points.last())
@@ -144,6 +148,40 @@ class MarkupActivity : Activity() {
         } catch (e: Exception) {
             Toast.makeText(this, "Failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** The page becomes a picture with the box blacked out, so the text under it is gone. */
+    private fun redact(a: PointF, b: PointF, shown: Int) {
+        lateinit var picture: Bitmap
+        var width = 0f
+        var height = 0f
+        ParcelFileDescriptor.open(work, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { r ->
+                r.openPage(page).use { p ->
+                    width = p.width.toFloat()
+                    height = p.height.toFloat()
+                    picture = Bitmap.createBitmap(1600, maxOf(1, 1600 * p.height / p.width), Bitmap.Config.ARGB_8888)
+                    picture.eraseColor(Color.WHITE)
+                    p.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                }
+            }
+        }
+        val k = 1600f / shown
+        Canvas(picture).drawRect(minOf(a.x, b.x) * k, minOf(a.y, b.y) * k, maxOf(a.x, b.x) * k, maxOf(a.y, b.y) * k,
+            Paint().apply { color = Color.BLACK })
+        val target = doc.getPage(page)
+        target.resources = com.tom_roush.pdfbox.pdmodel.PDResources()
+        target.annotations = ArrayList()
+        target.rotation = 0
+        val box = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(width, height)
+        target.mediaBox = box
+        target.cropBox = box
+        doc.documentCatalog.structureTreeRoot = null
+        PDPageContentStream(doc, target, PDPageContentStream.AppendMode.OVERWRITE, true).use {
+            it.drawImage(LosslessFactory.createFromImage(doc, picture), 0f, 0f, width, height)
+        }
+        doc.save(work)
+        render()
     }
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {

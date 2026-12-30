@@ -21,5 +21,9 @@ fn note_form_export_mcp() {
     tools::export(&doc, &out).unwrap();
     assert!(docsy::docx_text(&out).is_ok());
     let reply = mcp::handle(&json!({"id": 1, "method": "tools/list"})).unwrap();
-    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 22);
+    // 18: feedback is checked before anything is sent.
+    assert!(docsy::brand::send_feedback("ab", "bug", "").is_err());
+    assert!(docsy::brand::send_feedback(&"x".repeat(2001), "bug", "").is_err());
+    assert!(tools::info(&doc).contains("1 pages"));
 }

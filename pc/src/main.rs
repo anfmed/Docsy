@@ -1,13 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use eframe::egui;
+use egui;
 use hayro::hayro_syntax::Pdf;
 use std::path::PathBuf;
+
+mod edit;
 
 #[derive(Default)]
 struct Viewer {
     path: Option<PathBuf>,
     converted: Option<PathBuf>,
-    converting: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    done: bool,
     pdf: Option<Pdf>,
     text: String,
     panels: docsy::about::Panels,
@@ -21,9 +23,6 @@ struct Viewer {
     light: bool,
     page_text: Option<String>,
     locked: Option<PathBuf>,
-    doc: Vec<docsy::docx::Para>,
-    shaper: Option<docsy::shape::Shaper>,
-    blocks: Vec<egui::TextureHandle>,
     thumbs: std::collections::HashMap<usize, egui::TextureHandle>,
     page: usize,
     zoom: f32,
@@ -40,13 +39,14 @@ impl Viewer {
         *self = Viewer { zoom: 1.25, dark: self.dark, panels: std::mem::take(&mut self.panels), light: self.light, password, ..Default::default() };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         if ext == "docx" {
-            let (send, receive) = std::sync::mpsc::channel();
-            let source = path.clone();
-            std::thread::spawn(move || {
-                let _ = send.send(docsy::office::to_pdf(&source));
-            });
-            (self.converting, self.path) = (Some(receive), Some(path));
-            self.text = "Opening...".into();
+            // Word files have their own window; this one closes so only that one uses memory.
+            docsy::brand::remember(&path);
+                        let started = std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe.with_file_name(format!("docsy-word{}", std::env::consts::EXE_SUFFIX))).arg(&path).spawn());
+            match started {
+                Ok(_) => self.done = true,
+                Err(e) => self.text = e.to_string(),
+            }
             return;
         }
         let result = match ext.as_str() {
@@ -68,33 +68,10 @@ impl Viewer {
         }
     }
 
-    /// Show the converted file, or the built-in DOCX view if conversion failed.
-    fn finish_conversion(&mut self, result: Result<PathBuf, String>) {
-        let Some(path) = self.path.clone() else { return };
-        let opened = match result {
-            Ok(pdf) => std::fs::read(&pdf)
-                .map_err(|e| e.to_string())
-                .and_then(|b| docsy::open_pdf(b, ""))
-                .map(|p| (self.pdf, self.converted) = (Some(p), Some(pdf))),
-            Err(_) if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx")) => {
-                docsy::docx::read(&path).map_err(|e| e.to_string()).map(|d| self.doc = d)
-            }
-            Err(e) => Err(e),
-        };
-        match opened {
-            Ok(()) => {
-                self.text.clear();
-                docsy::brand::remember(&path);
-            }
-            Err(e) => (self.text, self.path) = (e, None),
-        }
-    }
-
     fn edit(&self, ctx: &egui::Context) {
         let Some(path) = &self.path else { return };
-        let name = format!("docsy-edit{}", std::env::consts::EXE_SUFFIX);
-        let started = std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe.with_file_name(name)).arg(path).env("DOCSY_PASSWORD", &self.password).spawn());
+                let started = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg("--edit").arg(path).env("DOCSY_PASSWORD", &self.password).spawn());
         if started.is_ok() {
             // Close the viewer so only the editor uses RAM.
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -102,13 +79,13 @@ impl Viewer {
     }
 }
 
-impl eframe::App for Viewer {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+impl docsy::host::App for Viewer {
+    fn update(&mut self, ctx: &egui::Context) {
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             self.open(p);
         }
         // DOCX is shown 30 paragraphs at a time to keep memory low.
-        let count = self.pdf.as_ref().map_or(self.doc.len().div_ceil(30), |p| p.pages().len());
+        let count = self.pdf.as_ref().map_or(0, |p| p.pages().len());
         let (mut page, mut zoom, mut dark) = (self.page, self.zoom, self.dark);
         ctx.input(|i| {
             if i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageDown) {
@@ -219,15 +196,8 @@ impl eframe::App for Viewer {
             });
         }
         self.panels.show(ctx);
-        if let Some(receive) = &self.converting {
-            match receive.try_recv() {
-                Ok(result) => {
-                    self.converting = None;
-                    self.finish_conversion(result);
-                    ctx.request_repaint();
-                }
-                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
-            }
+        if self.done {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if let Some(text) = &self.page_text {
             let mut open = true;
@@ -262,7 +232,6 @@ impl eframe::App for Viewer {
         page = page.min(count.saturating_sub(1));
         if (page, zoom, dark) != (self.page, self.zoom, self.dark) {
             (self.page, self.zoom, self.dark, self.tex) = (page, zoom, dark, None);
-            self.blocks.clear();
         }
         if let (None, Some(pdf)) = (&self.tex, &self.pdf) {
             if !pdf.pages().is_empty() {
@@ -273,20 +242,13 @@ impl eframe::App for Viewer {
                 self.tex = Some(ctx.load_texture("page", img, Default::default()));
             }
         }
-        if self.blocks.is_empty() && !self.doc.is_empty() {
-            let shaper = self.shaper.get_or_insert_with(Default::default);
-            let ink = if self.dark { [225, 225, 225] } else { [20, 20, 20] };
-            for (i, para) in self.doc.iter().skip(self.page * 30).take(30).enumerate() {
-                let img = shaper.render(para, 760, self.zoom / 1.25, ink);
-                self.blocks.push(ctx.load_texture(format!("para{i}"), img, Default::default()));
-            }
-        }
+
         let mut picked = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::both().drag_to_scroll(false).show(ui, |ui| match &self.tex {
                 Some(t) => {
                     let image = egui::Image::new((t.id(), t.size_vec2())).sense(egui::Sense::drag());
-                    let r = ui.add(image).on_hover_cursor(egui::CursorIcon::Text);
+                    let r = ui.vertical_centered(|ui| ui.add(image)).inner.on_hover_cursor(egui::CursorIcon::Text);
                     let shown = r.rect;
                     if let Some(pdf) = &self.pdf {
                         let k = shown.width() / pdf.pages()[self.page].render_dimensions().0;
@@ -315,16 +277,7 @@ impl eframe::App for Viewer {
                         }
                     }
                 }
-                None if !self.doc.is_empty() => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 170, 40), "Simple view: the layout differs from Word. Install Microsoft Word or LibreOffice for the exact layout.");
-                    // Day mode draws dark text on a white sheet.
-                    let paper = if self.dark { ui.visuals().panel_fill } else { egui::Color32::WHITE };
-                    egui::Frame::none().fill(paper).inner_margin(24.0).show(ui, |ui| {
-                        for t in &self.blocks {
-                            ui.image((t.id(), t.size_vec2()));
-                        }
-                    });
-                }
+
                 None if self.text.is_empty() => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height().min(600.0) * 0.3);
@@ -364,14 +317,14 @@ impl eframe::App for Viewer {
     }
 }
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--edit") => return edit::run(),
+        _ => {}
+    }
     let mut app = Viewer { zoom: 1.25, ..Default::default() };
     if let Some(p) = std::env::args_os().nth(1) {
         app.open(p.into());
     }
-    let options = docsy::window([1100.0, 750.0]);
-    eframe::run_native("Docsy", options, Box::new(|cc| {
-        docsy::theme(&cc.egui_ctx);
-        Ok(Box::new(app))
-    }))
+    docsy::host::run("Docsy", app)
 }

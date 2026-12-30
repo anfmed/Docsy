@@ -45,3 +45,12 @@ Batch done: Android per-page header/footer, anchored text boxes, live page previ
 Requirement: DOCX must look as made in Word. PC uses Word, then LibreOffice, then a simple view. Android uses docx-preview (assets/word). Old .doc dropped by the owner.
 Batch done: Android device documents (PDF/Word/Text) and Docsy folders, edit icon in the title bar (not compiled); PC starts maximized.
 Library now uses folders picked by the user (no storage permission, Play Store friendly).
+Batch done: Android home sections and grid, DOCX editor crash fix; PC built-in DOCX window (docsy-word, system WebView, no Office), centred pages, smaller restore size.
+Batch done: DOCX bold/italic/underline and new paragraph (PC and Android), Android locked PDF, search, copy, move/extract/redact, more CLI/MCP commands.
+Batch done: DOCX table/picture insert, Play release setup (API 36, release.yml, PRIVACY.md), more CLI/MCP, editor status bar, size/RAM measured.
+Batch done: size build profile, PDF editing with the original font, dialog/sidebar polish, more CLI/MCP, store listing, welcome test.
+Batch done: viewer slimmed, redraw fallback for Bangla runs, CLI/MCP reach reference counts, About test, store graphics, 16 KB check.
+Batch done: certificate signature (editor, CLI), editor tool grid, Bangla label fix.
+Requirement: low RAM and fast. docsy is now the CPU-drawn lite viewer; the egui viewer is docsy-full (More).
+All egui windows now draw on the CPU (src/host.rs); eframe and the separate lite viewer are gone.
+One docsy executable (viewer, --edit, --word); no built-in fonts on Windows; size profile; LZMA installer.

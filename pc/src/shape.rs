@@ -1,7 +1,7 @@
 //! Shaped text for scripts such as Bangla, using the system fonts.
 use crate::docx::Para;
 use cosmic_text::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, Style, SwashCache, Weight};
-use eframe::egui::{Color32, ColorImage};
+use egui::{Color32, ColorImage};
 
 pub struct Shaper {
     fonts: FontSystem,
