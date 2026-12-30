@@ -1,3 +1,4 @@
+#[cfg(not(windows))] // Windows uses its own fonts.
 #[test]
 fn sidebar_icons_exist_in_the_font() {
     let ctx = egui::Context::default();

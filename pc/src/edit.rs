@@ -578,7 +578,7 @@ impl docsy::host::App for Editor {
                 }
                 let shown: Vec<egui::Pos2> = self.stroke.iter().map(|p| *p + r.rect.min.to_vec2()).collect();
                 if let (Some(&a), Some(&b)) = (shown.first(), shown.last()) {
-                    let line = egui::Stroke::new(2.0, egui::Color32::from_rgb(79, 110, 247));
+                    let line = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(79, 110, 247));
                     if self.tool == Tool::Draw {
                         ui.painter().add(egui::Shape::line(shown, line));
                     } else {

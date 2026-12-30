@@ -5,6 +5,7 @@ license = "Apache-2.0"
 edition = "2021"
 default-run = "docsy"
 autobins = false
+autotests = false
 
 [dependencies]
 egui = { version = "0.29", default-features = false }
@@ -57,3 +58,51 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.docsy]
 opt-level = 3
+
+[[test]]
+name = "brand"
+path = "tests/brand.rs"
+
+[[test]]
+name = "convert"
+path = "tests/convert.rs"
+
+[[test]]
+name = "extra"
+path = "tests/extra.rs"
+
+[[test]]
+name = "find"
+path = "tests/find.rs"
+
+[[test]]
+name = "icons"
+path = "tests/icons.rs"
+
+[[test]]
+name = "lock"
+path = "tests/lock.rs"
+
+[[test]]
+name = "markup"
+path = "tests/markup.rs"
+
+[[test]]
+name = "pages"
+path = "tests/pages.rs"
+
+[[test]]
+name = "sign"
+path = "tests/sign.rs"
+
+[[test]]
+name = "textedit"
+path = "tests/textedit.rs"
+
+[[test]]
+name = "tools"
+path = "tests/tools.rs"
+
+[[test]]
+name = "welcome"
+path = "tests/welcome.rs"

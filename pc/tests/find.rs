@@ -1,5 +1,5 @@
 use docsy::{convert, glyphs, tools};
-use lopdf::{dictionary, Document, Stream};
+use lopdf::{dictionary, Stream};
 
 #[test]
 fn highlight_annotations_and_pictures() {
