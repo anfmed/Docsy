@@ -57,12 +57,15 @@ object Home {
 
         val top = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(text("Docsy", 26f), LinearLayout.LayoutParams(0, -2, 1f))
+        // A small pill that does not compete with the main button.
         top.addView(Button(a).apply {
             text = "\u2665 Support"
             Ui.style(this, Ui.ACCENT)
-            setPadding(m, 0, m, 0)
+            textSize = 12f
+            minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+            setPadding(Ui.dp(a, 12), 0, Ui.dp(a, 12), 0)
             setOnClickListener { Brand.open(a, Brand.supportUrl(a)) }
-        })
+        }, LinearLayout.LayoutParams(-2, Ui.dp(a, 32)))
         page.addView(top)
         page.addView(Button(a).apply {
             text = "Open a document"
@@ -71,16 +74,19 @@ object Home {
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = m })
 
         val recent = Recent.list(a)
-        heading("Recent files", if (recent.size > 2) ({
-            AlertDialog.Builder(a).setTitle("Recent files")
-                .setItems(recent.map { it.first }.toTypedArray()) { _, i -> open(recent[i].second) }.show()
-            Unit
-        }) else null)
+        heading("Recent files", if (recent.isNotEmpty()) ({ library("tab" to "Recent") }) else null)
         if (recent.isEmpty()) page.addView(text("Files you open will show here", 14f, Color.LTGRAY))
-        grid(recent.take(2).map { (name, uri) -> card(name, 150, thumbnail(a, name, uri)) { open(uri) } }, 160)
+        // Swipe sideways through the latest files.
+        val strip = LinearLayout(a)
+        for ((name, uri) in recent.take(10)) {
+            strip.addView(card(name, 150, thumbnail(a, name, uri)) { open(uri) },
+                LinearLayout.LayoutParams(Ui.dp(a, 112), Ui.dp(a, 150)).apply { marginEnd = m / 2 })
+        }
+        page.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
 
-        heading("Documents on this device", { library("tab" to "All") })
-        grid(listOf("All", "PDF", "Word", "Text").map { kind -> card(kind, 72, null) { library("tab" to kind) } }, 72)
+        heading("Documents", null)
+        page.addView(card("Documents on this device", 64, null) { library("tab" to "All") },
+            LinearLayout.LayoutParams(-1, Ui.dp(a, 64)))
 
         val folders = JSONObject(a.getSharedPreferences("library", 0).getString("folders", "{}")!!)
         val names = folders.keys().asSequence().toList().sorted()
@@ -98,8 +104,8 @@ object Home {
     }
 
     /** First page of a PDF; other types have no picture. */
-    private fun thumbnail(a: ViewerActivity, name: String, uri: Uri): Bitmap {
-        val w = Ui.dp(a, 160)
+    fun thumbnail(a: android.app.Activity, name: String, uri: Uri): Bitmap {
+        val w = Ui.dp(a, 112)
         val bitmap = Bitmap.createBitmap(w, w, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         try {

@@ -9,10 +9,8 @@ pub trait App {
     fn update(&mut self, ctx: &egui::Context);
 }
 
-struct Texture {
-    size: [usize; 2],
-    pixels: Vec<egui::Color32>,
-}
+/// Shared with egui where possible, so a page picture is not stored twice.
+type Texture = std::sync::Arc<egui::ColorImage>;
 
 struct Screen {
     window: Rc<Window>,
@@ -59,17 +57,18 @@ impl<A: App> Host<A> {
         let output = self.ctx.run(input, |ctx| app.update(ctx));
         screen.input.handle_platform_output(&screen.window, output.platform_output);
         for (id, delta) in output.textures_delta.set {
-            let (size, pixels): ([usize; 2], Vec<egui::Color32>) = match &delta.image {
-                egui::ImageData::Color(image) => (image.size, image.pixels.clone()),
-                egui::ImageData::Font(image) => (image.size, image.srgba_pixels(None).collect()),
+            let image = match delta.image {
+                egui::ImageData::Color(image) => image,
+                egui::ImageData::Font(font) => std::sync::Arc::new(egui::ColorImage { size: font.size, pixels: font.srgba_pixels(None).collect() }),
             };
             match delta.pos {
                 None => {
-                    self.textures.insert(id, Texture { size, pixels });
+                    self.textures.insert(id, image);
                 }
                 Some([x, y]) => {
                     if let Some(t) = self.textures.get_mut(&id) {
-                        for (row, line) in pixels.chunks(size[0]).enumerate() {
+                        let t = std::sync::Arc::make_mut(t);
+                        for (row, line) in image.pixels.chunks(image.size[0]).enumerate() {
                             let at = (y + row) * t.size[0] + x;
                             t.pixels[at..at + line.len()].copy_from_slice(line);
                         }
@@ -303,7 +302,8 @@ impl<A: App> ApplicationHandler<()> for Host<A> {
         let made = flow.create_window(attributes).ok().map(Rc::new).and_then(|window| {
             let context = softbuffer::Context::new(window.clone()).ok()?;
             let surface = softbuffer::Surface::new(&context, window.clone()).ok()?;
-            let input = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, None, None, Some(8192));
+            let input = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, None, None, Some(4096));
+            window.set_maximized(true);
             Some(Screen { window, surface, input })
         });
         match made {

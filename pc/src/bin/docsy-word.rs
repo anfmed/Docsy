@@ -86,16 +86,17 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = PathBuf::from(std::env::args_os().nth(1).ok_or("usage: docsy-word file.docx")?);
-    let html = page(&std::fs::read(&path)?);
+    let html = std::sync::Mutex::new(Some(page(&std::fs::read(&path)?)));
     let events = EventLoopBuilder::<String>::with_user_event().build();
     let proxy = events.create_proxy();
     let title = format!("{} - Docsy", path.file_name().unwrap_or_default().to_string_lossy());
     let window = WindowBuilder::new().with_title(title).with_inner_size(tao::dpi::LogicalSize::new(760.0, 460.0))
         .with_maximized(true).build(&events)?;
+    window.set_maximized(true);
     let builder = WebViewBuilder::new()
         .with_custom_protocol("docsy".into(), move |_, _| {
             Response::builder().header("Content-Type", "text/html; charset=utf-8")
-                .body(Cow::Owned(html.clone())).unwrap_or_default()
+                .body(Cow::Owned(html.lock().ok().and_then(|mut h| h.take()).unwrap_or_default())).unwrap_or_default()
         })
         // Links inside a document never leave the page.
         .with_navigation_handler(|url| url.starts_with("docsy:") || url.starts_with("http://docsy."))
@@ -103,6 +104,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy.send_event(request.into_body());
         })
         .with_url("docsy://localhost/");
+    // Fewer helper processes and no GPU process: this is where WebView2 spends memory.
+    #[cfg(windows)]
+    let builder = {
+        use wry::WebViewBuilderExtWindows;
+        builder.with_additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,BackForwardCache \
+             --disable-gpu --disable-gpu-compositing --in-process-gpu --renderer-process-limit=1 \
+             --disable-extensions --disable-background-networking --disable-component-update --disable-sync \
+             --js-flags=--max-old-space-size=128",
+        )
+    };
     #[cfg(not(target_os = "linux"))]
     let _view = builder.build(&window)?;
     #[cfg(target_os = "linux")]
@@ -119,6 +131,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            // In the background, WebView2 is told to give memory back.
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
+                use wry::{MemoryUsageLevel, WebViewExtWindows};
+                let _ = _view.set_memory_usage_level(if focused { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low });
+            }
             _ => {}
         }
     })

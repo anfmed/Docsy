@@ -54,3 +54,4 @@ Batch done: certificate signature (editor, CLI), editor tool grid, Bangla label 
 Requirement: low RAM and fast. docsy is now the CPU-drawn lite viewer; the egui viewer is docsy-full (More).
 All egui windows now draw on the CPU (src/host.rs); eframe and the separate lite viewer are gone.
 One docsy executable (viewer, --edit, --word); no built-in fonts on Windows; size profile; LZMA installer.
+- Android: smaller Support button, swipeable recents, Recent page with list/grid, one device tile, folders accept device files and folders. PC: maximize on open, leaner Word window.

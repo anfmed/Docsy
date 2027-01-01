@@ -26,7 +26,7 @@ function headerBoxes(xml) {
 
 async function prepare(bytes) {
   ZIP = await JSZip.loadAsync(bytes);
-  var zip = await JSZip.loadAsync(bytes);
+  var zip = await JSZip.loadAsync(bytes); // the edited copy used for display
   for (var name of Object.keys(zip.files)) {
     if (/^word\/(header|footer)\d*\.xml$/.test(name)) {
       zip.file(name, fields(headerBoxes(await zip.file(name).async('string'))));
@@ -281,6 +281,7 @@ function collect() {
     await Promise.all(Array.from(document.fonts).map(function (f) { return f.load().catch(function () {}); }));
     var root = document.getElementById('page');
     var data = Uint8Array.from(atob(DATA), function (c) { return c.charCodeAt(0); });
+    DATA = null;
     await docx.renderAsync(await prepare(data), root, null, { inWrapper: true, breakPages: true,
       ignoreLastRenderedPageBreak: false, renderHeaders: true, renderFooters: true, renderFootnotes: true,
       experimental: true, useBase64URL: true });

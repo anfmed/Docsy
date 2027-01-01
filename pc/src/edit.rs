@@ -6,7 +6,7 @@ use lopdf::{Document, Object};
 
 struct Editor {
     doc: Document,
-    undo: Vec<Document>,
+    undo: Vec<Vec<u8>>, // saved files: far smaller than whole documents
     page: u32,
     tex: Option<egui::TextureHandle>,
     status: String,
@@ -44,7 +44,11 @@ impl Editor {
         if self.undo.len() == 10 {
             self.undo.remove(0);
         }
-        self.undo.push(self.doc.clone());
+        let mut saved = Vec::new();
+        if self.doc.clone().save_to(&mut saved).is_ok() {
+            saved.shrink_to_fit();
+            self.undo.push(saved);
+        }
         f(&mut self.doc, self.page);
         self.tex = None;
     }
@@ -64,6 +68,25 @@ impl Editor {
 enum Done {
     Text(Result<String, String>),
     Scan(Result<Document, String>),
+}
+
+/// Signing runs in docsy-cli, so the editor never loads the cryptography library.
+fn sign_with_cli(doc: &Document, cert: &std::path::Path, password: &str) -> Result<Vec<u8>, String> {
+    let base = std::env::temp_dir().join(format!("docsy-sign-{}", std::process::id()));
+    let (input, output) = (base.with_extension("in.pdf"), base.with_extension("out.pdf"));
+    doc.clone().save(&input).map_err(|e| e.to_string())?;
+    let cli = std::env::current_exe().map_err(|e| e.to_string())?
+        .with_file_name(format!("docsy-cli{}", std::env::consts::EXE_SUFFIX));
+    let mut command = std::process::Command::new(cli);
+    command.arg("sign").args([&input, &cert.to_path_buf(), &output]).env("DOCSY_CERT_PASSWORD", password);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no console window
+    let result = command.output();
+    let _ = std::fs::remove_file(&input);
+    let result = result.map_err(|e| e.to_string())?;
+    let signed = std::fs::read(&output).map_err(|_| String::from_utf8_lossy(&result.stderr).into_owned());
+    let _ = std::fs::remove_file(&output);
+    signed
 }
 
 struct DocxEditor {
@@ -154,7 +177,7 @@ impl docsy::host::App for Editor {
                     self.change(|d, p| d.delete_pages(&[p]));
                 }
                 if ui.button("Undo").clicked() {
-                    if let Some(d) = self.undo.pop() {
+                    if let Some(d) = self.undo.pop().and_then(|b| Document::load_mem(&b).ok()) {
                         self.doc = d;
                         self.tex = None;
                     }
@@ -387,8 +410,7 @@ impl docsy::host::App for Editor {
                 }
                 if ui.button("Sign with certificate").clicked() {
                     if let Some(cert) = rfd::FileDialog::new().add_filter("Certificate", &["p12", "pfx"]).pick_file() {
-                        let signed = std::fs::read(cert).map_err(|e| e.to_string())
-                            .and_then(|c| docsy::sign::sign(&self.doc, &c, &self.secret).map_err(|e| e.to_string()));
+                        let signed = sign_with_cli(&self.doc, &cert, &self.secret);
                         self.status = match (signed, rfd::FileDialog::new().add_filter("PDF", &["pdf"]).save_file()) {
                             (Ok(data), Some(out)) => std::fs::write(out, data).map_or_else(|e| e.to_string(), |_| "Signed copy saved".into()),
                             (Err(e), _) => e,
@@ -523,7 +545,7 @@ impl docsy::host::App for Editor {
             self.status = save(self.doc.clone());
         }
         if !ctx.wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
-            if let Some(d) = self.undo.pop() {
+            if let Some(d) = self.undo.pop().and_then(|b| Document::load_mem(&b).ok()) {
                 (self.doc, self.tex) = (d, None);
             }
         }

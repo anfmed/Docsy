@@ -75,7 +75,13 @@ pub fn set_welcomed() {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build()
+    let builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(10));
+    #[cfg(windows)]
+    let builder = match native_tls::TlsConnector::new() {
+        Ok(tls) => builder.tls_connector(std::sync::Arc::new(tls)),
+        Err(_) => builder,
+    };
+    builder.build()
 }
 
 /// Background refresh, at most every 6 hours.
